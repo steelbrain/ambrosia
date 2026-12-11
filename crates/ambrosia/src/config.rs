@@ -1,6 +1,6 @@
 //! Ambrosia's configuration: the bundle's `config.plist`, which names the
-//! kexts to add and the patches to apply, as OpenCore's `config.plist`
-//! does on x86-64, and the graphics driver module to start.
+//! kexts to add, the patches to apply and the graphics driver module to
+//! start.
 //!
 //! ```text
 //! <dict>

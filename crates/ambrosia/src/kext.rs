@@ -304,7 +304,7 @@ impl<'a> Kext<'a> {
     /// `value` the symbol's address from the kext's base. These are what a
     /// sibling kext in the same collection resolves its imports against: an
     /// `OSBundleLibraries` dependency on another placed kext — a plugin that
-    /// imports a base kext's symbols, as Lilu's plugins do — binds to these, as
+    /// imports its base kext's symbols — binds to these, as
     /// a within-collection reference, rather than against the Boot KC. Stab
     /// (debug) entries and private externals are excluded, matching what the
     /// static linker lets another image bind.
