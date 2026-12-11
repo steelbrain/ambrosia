@@ -181,6 +181,9 @@ pub enum Error {
     DisplayNode(String),
     /// `Graphics` > `DisplayNode` gives two displays this name.
     DisplayNodeTwice(String),
+    /// Two enabled entries of `Kernel` > `Add` name kexts with this
+    /// `CFBundleIdentifier`.
+    KextTwice(String),
     /// A kext whose Info.plist is not in the bundle: its `BundlePath`.
     NoKext(String),
     /// A kext's executable, which its Info.plist names, is not in the bundle:
@@ -208,6 +211,10 @@ impl fmt::Display for Error {
             Error::DisplayNodeTwice(name) => {
                 write!(f, "{config}: Graphics.DisplayNode names {name} twice")
             }
+            Error::KextTwice(id) => write!(
+                f,
+                "{config}: Kernel.Add names two kexts whose CFBundleIdentifier is {id}"
+            ),
             Error::NoKext(path) => write!(
                 f,
                 "{config}: Kernel.Add names {path}, but the bundle has no \
@@ -349,6 +356,11 @@ impl<'a> Config<'a> {
             let path = required(e, &at, "BundlePath", Value::as_str)?;
             let mut k = kext(bundle, path.trim_end_matches('/'))?;
             k.early = optional(e, &at, "Early", Value::as_bool)?.unwrap_or(false);
+            // The kernel would find two kexts by one name, in one collection
+            // or across the two.
+            if config.kexts.iter().any(|o| o.id == k.id) {
+                return Err(Error::KextTwice(k.id));
+            }
             config.kexts.push(k);
         }
 
@@ -517,6 +529,32 @@ mod tests {
                 symbol: "_f".into(),
                 to: "_g".into(),
             }]
+        );
+    }
+
+    #[test]
+    fn refuses_two_kexts_with_one_identifier() {
+        // Two bundles whose Info.plists give one CFBundleIdentifier, the
+        // second early: refused, whichever collection each would go in.
+        let a = config(
+            r#"<dict><key>Kernel</key><dict><key>Add</key><array>
+              <dict><key>BundlePath</key><string>Kexts/T.kext</string></dict>
+              <dict><key>BundlePath</key><string>Kexts/U.kext</string>
+                <key>Early</key><true/></dict>
+            </array></dict></dict>"#,
+            &[
+                ("Kexts/T.kext/Contents/Info.plist", 0o100644, KEXT_INFO),
+                ("Kexts/T.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
+                ("Kexts/U.kext/Contents/Info.plist", 0o100644, KEXT_INFO),
+                ("Kexts/U.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
+            ],
+        );
+        let b = Bundle::parse(&a).unwrap();
+        let e = Config::read(&b).unwrap_err();
+        assert_eq!(e, Error::KextTwice("org.example.T".into()));
+        assert_eq!(
+            e.to_string(),
+            "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is org.example.T"
         );
     }
 

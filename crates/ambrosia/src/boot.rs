@@ -671,7 +671,7 @@ pub fn prepare(
     let (early_placed, early_exports) = if early_kexts.is_empty() {
         (Vec::new(), BTreeMap::new())
     } else {
-        crate::bootkc::refuse_taken_ids(&h, &early_kexts, &aux_kexts)?;
+        crate::bootkc::refuse_taken_ids(&h, &early_kexts)?;
         crate::bootkc::inject(kc, lo, &early_kexts, &symbols, log)?
     };
     crate::bootkc::add_exports(&mut symbols, &early_exports);

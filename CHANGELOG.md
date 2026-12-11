@@ -17,6 +17,10 @@ release's image is published with the release.
 - `Kernel` > `Redirect` sends a kernel collection function's callers to a
   placed kext's function, with a jump in place of the function's first
   instructions ([docs/configuration.md](docs/configuration.md#kernel--redirect)).
+- Two enabled kexts under `Kernel` > `Add` with one `CFBundleIdentifier`
+  stop the boot with a configuration error, and `ambrosia-bundle` refuses
+  them, since the kernel holds one kext by a name
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

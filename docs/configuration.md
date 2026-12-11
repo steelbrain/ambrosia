@@ -123,6 +123,11 @@ An array of kexts to add, each a dictionary:
   rather than in the Auxiliary KC (below).
 - `Enabled`, a boolean, default true. An entry set to false is skipped.
 
+Each enabled entry's kext must have a `CFBundleIdentifier` of its own,
+since the kernel holds one kext by a name: two with one identifier stop
+the boot with
+`bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`.
+
 Ambrosia places every enabled kext that has an executable and isn't
 `Early` in one Auxiliary kernel collection that it builds in memory, and
 the kernel loads it and starts the kexts with SIP on and nothing done in
@@ -165,10 +170,9 @@ stops the boot with
 `boot failed: kext <id>: the Boot KC's <segment> has no room left for it`,
 naming the first collection segment it doesn't fit.
 
-An early kext's identifier must be its own: one the Boot KC already has,
-or another kext under `Kernel` > `Add` has, stops the boot with
-`boot failed: kext <id>: the Boot KC already has an entry with its identifier`
-or `... another kext under Kernel.Add has its identifier`.
+An early kext's identifier must also not be one the Boot KC already has,
+or the boot stops with
+`boot failed: kext <id>: the Boot KC already has an entry with its identifier`.
 
 An early kext's recorded size, which its `kmod_info`, its prelink
 dictionary and the [handover](internals/handover.md) give, spans from its
@@ -424,6 +428,8 @@ the same problems on the host, with the firmware's own parsers.
   or `Graphics.DisplayNode[<i>]` for a name in an array: a node name is
   empty or holds a `/`, or the array is empty.
 - `bad configuration: config.plist: Graphics.DisplayNode names <name> twice`.
+- `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`:
+  two enabled entries of `Kernel` > `Add` name kexts with one identifier.
 - `bad configuration: config.plist: Kernel.Add names <path>, but the bundle has no <path>/Contents/Info.plist`:
   the kext's `BundlePath` is not a kext in the bundle.
 - `bad configuration: the bundle has no <path>, which a kext's CFBundleExecutable names`:

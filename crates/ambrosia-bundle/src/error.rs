@@ -59,6 +59,9 @@ pub enum Error {
     DisplayNode(String),
     /// `Graphics.DisplayNode` gives two displays this name.
     DisplayNodeTwice(String),
+    /// Two enabled entries of `Kernel.Add` name kexts with this
+    /// `CFBundleIdentifier`.
+    KextTwice(String),
     /// A kext the configuration names whose Info.plist is not in the bundle:
     /// its `BundlePath`.
     NoKext(String),
@@ -210,6 +213,11 @@ impl fmt::Display for Error {
                 f,
                 "config.plist: Graphics.DisplayNode names {name} twice; each display needs a \
                  node of its own"
+            ),
+            Error::KextTwice(id) => write!(
+                f,
+                "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is {id}; \
+                 the kernel can hold only one kext by a name"
             ),
             Error::NoKext(path) => write!(
                 f,

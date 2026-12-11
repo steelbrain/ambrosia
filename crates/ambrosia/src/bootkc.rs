@@ -74,29 +74,20 @@ fn no_room(name: &str) -> KextError {
     })
 }
 
-/// Refuses an early kext whose identifier is taken: by a member of the
-/// Boot KC `h`, or by another kext the configuration adds, early or not.
-/// The kernel would find two kexts by that name.
-pub fn refuse_taken_ids(
-    h: &Header,
-    early: &[KextInput<'_>],
-    aux: &[KextInput<'_>],
-) -> Result<(), Error> {
-    for (i, k) in early.iter().enumerate() {
-        if h.entries.iter().any(|e| e.id == k.id) {
-            return Err(Error::Kext(
-                k.id.into(),
-                KextError::Place("the Boot KC already has an entry with its identifier"),
-            ));
-        }
-        if early[..i].iter().chain(aux).any(|o| o.id == k.id) {
-            return Err(Error::Kext(
-                k.id.into(),
-                KextError::Place("another kext under Kernel.Add has its identifier"),
-            ));
-        }
+/// Refuses an early kext whose identifier a member of the Boot KC `h`
+/// already has: the kernel would find two kexts by that name. Two configured
+/// kexts with one identifier are refused as the configuration is read.
+pub fn refuse_taken_ids(h: &Header, early: &[KextInput<'_>]) -> Result<(), Error> {
+    match early
+        .iter()
+        .find(|k| h.entries.iter().any(|e| e.id == k.id))
+    {
+        Some(k) => Err(Error::Kext(
+            k.id.into(),
+            KextError::Place("the Boot KC already has an entry with its identifier"),
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Adds the early kexts' `exports`, at their unslid addresses, to `symbols`,
@@ -715,27 +706,14 @@ mod tests {
             info: b"",
             exe: b"",
         };
-        let taken = |id: &str, why| Err(Error::Kext(id.into(), KextError::Place(why)));
         assert_eq!(
-            refuse_taken_ids(&h, &[kext("org.example.member")], &[]),
-            taken(
-                "org.example.member",
-                "the Boot KC already has an entry with its identifier"
-            )
+            refuse_taken_ids(&h, &[kext("org.example.a"), kext("org.example.member")]),
+            Err(Error::Kext(
+                "org.example.member".into(),
+                KextError::Place("the Boot KC already has an entry with its identifier"),
+            ))
         );
-        let another = "another kext under Kernel.Add has its identifier";
-        assert_eq!(
-            refuse_taken_ids(&h, &[kext("org.example.a"), kext("org.example.a")], &[]),
-            taken("org.example.a", another)
-        );
-        assert_eq!(
-            refuse_taken_ids(&h, &[kext("org.example.a")], &[kext("org.example.a")]),
-            taken("org.example.a", another)
-        );
-        assert_eq!(
-            refuse_taken_ids(&h, &[kext("org.example.a")], &[kext("org.example.b")]),
-            Ok(())
-        );
+        assert_eq!(refuse_taken_ids(&h, &[kext("org.example.a")]), Ok(()));
     }
 
     /// A segment of a test member: its name, address and size, and its one

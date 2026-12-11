@@ -571,6 +571,29 @@ fn configuration_errors() {
         |e| matches!(e, Error::DisplayNodeTwice(n) if n == "d0"),
         "config.plist: Graphics.DisplayNode names d0 twice",
     );
+    let e = create_error(
+        "kext-twice",
+        &config_plist(&["Kexts/A.kext", "Kexts/B.kext"], None),
+        |d, i| {
+            i.kexts.push(write_kext(
+                d,
+                "in/B.kext",
+                "ai.aneesiqbal.ambrosia.test.a",
+                &kext_executable(),
+            ));
+        },
+    );
+    assert!(
+        matches!(&e, Error::KextTwice(id) if id == "ai.aneesiqbal.ambrosia.test.a"),
+        "{e:?}"
+    );
+    assert!(
+        e.to_string().starts_with(
+            "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is \
+             ai.aneesiqbal.ambrosia.test.a"
+        ),
+        "{e}"
+    );
     refused(
         "no-kext",
         b"<dict><key>Kernel</key><dict><key>Add</key><array><dict><key>BundlePath</key>\
