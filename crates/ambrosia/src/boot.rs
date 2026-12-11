@@ -278,13 +278,17 @@ fn video(display: Option<&Framebuffer>, vram_at: u64) -> Video {
 
 /// The bytes of segment `s` in `kc`, the collection unpacked with its lowest
 /// address `lo` at its start. A segment not all within `kc` is an error that
-/// names it and `entry`, the entry it belongs to, if any.
+/// names it and `entry`, the entry it belongs to, if any. A segment of no
+/// bytes has none outside, wherever its address is.
 fn segment_bytes<'k>(
     kc: &'k mut [u8],
     lo: u64,
     s: &macho::Segment,
     entry: Option<&str>,
 ) -> Result<&'k mut [u8], Error> {
+    if s.vmsize == 0 {
+        return Ok(&mut []);
+    }
     let at = s.vmaddr.checked_sub(lo).map(usize::try_from);
     let len = usize::try_from(s.vmsize);
     match (at, len) {
@@ -1564,6 +1568,11 @@ mod tests {
                 segment_bytes(&mut kc, BASE, &s, None).unwrap_err(),
                 Error::SegmentOutside(None, "__TEXT_EXEC".into())
             );
+        }
+        // A segment of no bytes is within, wherever it starts.
+        for at in [BASE - 0x1000, BASE + 0x4000, u64::MAX] {
+            let s = seg("__TEXT_EXEC", at, 0);
+            assert_eq!(segment_bytes(&mut kc, BASE, &s, None).unwrap().len(), 0);
         }
         let s = seg("__DATA", BASE + 0x4000, 0x1000);
         let e = segment_bytes(&mut kc, BASE, &s, Some("com.example.k")).unwrap_err();
