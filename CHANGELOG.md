@@ -60,6 +60,11 @@ release's image is published with the release.
   info with no room for the kexts' entries, each have a line of their own.
   One line covered all of these
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+- NVRAM that can't be used stops the boot with a line that says why: the
+  template's `/product/util` `regions` are missing or list no NVRAM
+  region, or the region has no valid bank, with the check each bank fails,
+  as `no bank of the NVRAM region is valid: bank 0 has no nvram header, bank 1 fails its checksum`
+  ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

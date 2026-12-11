@@ -156,7 +156,7 @@ fn prepares_a_guest() {
         lines.contains(&"NVRAM has no RTC offset: set it to zero".to_string()),
         added
     );
-    assert!(ambrosia::nvram::current(proxy, 1).is_some());
+    assert!(ambrosia::nvram::current(proxy, 1).is_ok());
     assert!(tree.find("filesystems").is_none());
     assert_eq!(tree.find("cpus").unwrap().children.len(), 4);
 

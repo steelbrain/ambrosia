@@ -136,7 +136,8 @@ read, or a partition, volume or file isn't where Ambrosia looks for it.
   the volume failed; or the path being looked up, listed or read, as
   `/<group>/boot/active in the main container's Preboot volume`.
 - `no NVRAM region: ...`: the guest's device tree template gives no NVRAM
-  region on the aux disk.
+  region on the aux disk: it has no `/product/util` `regions`, or they
+  list no region 2.
 - `the aux disk failed to read NVRAM: ...`: the aux disk couldn't be read
   where the template puts NVRAM. Check that the first `if=pflash` drive is
   the trimmed aux image, `aux.img.trimmed`.
@@ -179,8 +180,11 @@ read but couldn't be laid out:
   the room Ambrosia reserved in the Auxiliary KC for the kexts' prelink
   entries, from their Info.plists' sizes, is too small for them. The
   reserve is meant to always fit, so this line points at Ambrosia.
-- `the device tree template names no NVRAM region, or the aux disk's NVRAM region holds no valid bank`:
-  the aux disk's NVRAM region has no valid bank.
+- `no bank of the NVRAM region is valid: ...`: no bank of the aux disk's
+  NVRAM region has an `nvram` header and a matching checksum. The line
+  says which check each bank fails. `the NVRAM region's <n> bytes make <m>
+  banks of under 0x20 bytes, ...` means the region is too small to hold
+  them.
 
 **Faults.** `exception N: ESR ... ELR ... FAR ...`, then the registers,
 means the firmware or a driver module took an exception.

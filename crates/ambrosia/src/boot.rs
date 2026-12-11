@@ -96,9 +96,12 @@ pub enum Error {
     Kernel(macho::Error),
     /// The image's IMG4 carries no manifest where one is needed.
     NoManifest(&'static str),
-    /// The guest's NVRAM region holds no valid bank, or the device tree
-    /// template names no NVRAM region.
-    NoNvram,
+    /// The device tree template names no NVRAM region on the aux disk; the
+    /// string says what it lacks. [`crate::files`] gives it after
+    /// `no NVRAM region: `.
+    NoNvramRegion(&'static str),
+    /// The guest's NVRAM region has no current bank.
+    Nvram(crate::nvram::Error),
     /// The layout doesn't fit; the string says what runs into what.
     NoRoom(String),
     /// RAM the boot may write doesn't hold this, where the layout puts it.
@@ -152,10 +155,8 @@ impl fmt::Display for Error {
             Error::Populate(e) => write!(f, "{e}"),
             Error::Kernel(e) => write!(f, "the kernel collection can't be read: {e}"),
             Error::NoManifest(name) => write!(f, "{name} carries no manifest"),
-            Error::NoNvram => f.write_str(
-                "the device tree template names no NVRAM region, or the aux disk's NVRAM \
-                 region holds no valid bank",
-            ),
+            Error::NoNvramRegion(what) => f.write_str(what),
+            Error::Nvram(e) => write!(f, "{e}"),
             Error::NoRoom(what) => write!(f, "the layout doesn't fit: {what}"),
             Error::NoMemory(what) => write!(
                 f,
@@ -360,7 +361,9 @@ pub fn nvram_location(device_tree: &[u8]) -> Result<(u64, u64), Error> {
     let regions = dt
         .find("product/util")
         .and_then(|n| n.get("regions"))
-        .ok_or(Error::NoNvram)?;
+        .ok_or(Error::NoNvramRegion(
+            "the device tree template has no /product/util regions",
+        ))?;
     regions
         .as_chunks::<12>()
         .0
@@ -371,7 +374,9 @@ pub fn nvram_location(device_tree: &[u8]) -> Result<(u64, u64), Error> {
         })
         .find(|&(id, _, _)| id == 2)
         .map(|(_, off, size)| (off, size))
-        .ok_or(Error::NoNvram)
+        .ok_or(Error::NoNvramRegion(
+            "the device tree template's /product/util regions list no region 2",
+        ))
 }
 
 /// The serialized trust caches the kernel reads from the memory map's
@@ -420,7 +425,7 @@ pub fn prepare(
         .ok_or(Error::NoManifest("LocalPolicy"))?;
 
     let banks = NVRAM_BANKS;
-    let nvram = crate::nvram::current(f.nvram_region, banks).ok_or(Error::NoNvram)?;
+    let nvram = crate::nvram::current(f.nvram_region, banks).map_err(Error::Nvram)?;
     log(format_args!(
         "NVRAM bank {} of {banks}, generation {}",
         nvram.index, nvram.generation
@@ -952,7 +957,7 @@ pub fn prepare_restore(
     // boot stops, as the installed path does. The restore tooling writes a valid
     // bank to the aux before the restore boot.
     let banks = NVRAM_BANKS;
-    let nvram = crate::nvram::current(nvram_region, banks).ok_or(Error::NoNvram)?;
+    let nvram = crate::nvram::current(nvram_region, banks).map_err(Error::Nvram)?;
     log(format_args!(
         "restore NVRAM: bank {} of {banks}, generation {}",
         nvram.index, nvram.generation
@@ -1516,6 +1521,13 @@ mod tests {
             Error::NoRoom("the kernel collection ends at 0x121000000, past 0x120000000".into())
                 .to_string(),
             "the layout doesn't fit: the kernel collection ends at 0x121000000, past 0x120000000"
+        );
+        assert_eq!(
+            crate::files::Error::<&str>::Nvram(Error::NoNvramRegion(
+                "the device tree template has no /product/util regions"
+            ))
+            .to_string(),
+            "no NVRAM region: the device tree template has no /product/util regions"
         );
         assert_eq!(
             Error::NoMemory("the ramdisk").to_string(),

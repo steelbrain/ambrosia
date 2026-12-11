@@ -4,6 +4,9 @@
 //! is the valid one with the highest generation. iBoot hands it to the kernel
 //! whole, as `/chosen/nvram-proxy-data`.
 
+use alloc::vec::Vec;
+use core::fmt;
+
 /// The bank to hand the kernel: its index, generation and bytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Bank<'a> {
@@ -35,25 +38,93 @@ fn u32_at(d: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(d[at..at + 4].try_into().unwrap())
 }
 
-/// The current bank of an NVRAM region holding `count` banks, or `None` if
-/// no bank is valid.
-pub fn current(region: &[u8], count: usize) -> Option<Bank<'_>> {
+/// Why a bank isn't valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invalid {
+    /// It doesn't start with the header of an `nvram` partition.
+    Header,
+    /// Its Adler-32 sum doesn't match the one its header gives.
+    Checksum,
+}
+
+/// Why an NVRAM region has no current bank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// The region, of this many bytes, makes banks under 0x20 bytes, too
+    /// small for a header, at this many banks.
+    Small {
+        /// The region's length.
+        len: usize,
+        /// The banks it holds.
+        banks: usize,
+    },
+    /// No bank is valid: why each isn't, in order.
+    NoValidBank(Vec<Invalid>),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Small { len, banks } => write!(
+                f,
+                "the NVRAM region's {len:#x} bytes make {banks} banks of under 0x20 bytes, too \
+                 small for a header"
+            ),
+            Error::NoValidBank(why) => {
+                f.write_str("no bank of the NVRAM region is valid:")?;
+                for (i, w) in why.iter().enumerate() {
+                    let sep = if i == 0 { " " } else { ", " };
+                    match w {
+                        Invalid::Header => write!(f, "{sep}bank {i} has no nvram header")?,
+                        Invalid::Checksum => write!(f, "{sep}bank {i} fails its checksum")?,
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Whether bank `b` is valid, or why not.
+fn check(b: &[u8]) -> Result<(), Invalid> {
+    if b[0] != 0x5a || &b[4..9] != b"nvram" {
+        return Err(Invalid::Header);
+    }
+    if adler32(&b[0x14..]) != u32_at(b, 0x10) {
+        return Err(Invalid::Checksum);
+    }
+    Ok(())
+}
+
+/// The current bank of an NVRAM region holding `count` banks, or why there
+/// is none.
+pub fn current(region: &[u8], count: usize) -> Result<Bank<'_>, Error> {
     let size = region.len() / count.max(1);
     if size < 0x20 {
-        return None;
+        return Err(Error::Small {
+            len: region.len(),
+            banks: count,
+        });
     }
-    region
-        .chunks_exact(size)
-        .enumerate()
-        .filter(|(_, b)| {
-            b[0] == 0x5a && &b[4..9] == b"nvram" && adler32(&b[0x14..]) == u32_at(b, 0x10)
-        })
-        .max_by_key(|(_, b)| u32_at(b, 0x14))
-        .map(|(i, b)| Bank {
-            index: i as u32,
-            generation: u32_at(b, 0x14),
-            data: b,
-        })
+    let mut why = Vec::new();
+    let mut best: Option<Bank<'_>> = None;
+    for (i, b) in region.chunks_exact(size).enumerate() {
+        match check(b) {
+            Ok(()) => {
+                let generation = u32_at(b, 0x14);
+                // Of banks with one generation, the last wins.
+                if best.is_none_or(|c| generation >= c.generation) {
+                    best = Some(Bank {
+                        index: i as u32,
+                        generation,
+                        data: b,
+                    });
+                }
+            }
+            Err(w) => why.push(w),
+        }
+    }
+    best.ok_or(Error::NoValidBank(why))
 }
 
 /// The partition macOS keeps its own variables in, beside `system`. A
@@ -141,7 +212,38 @@ mod tests {
         let b = current(&region, 2).unwrap();
         assert_eq!((b.index, b.generation), (0, 5));
         region[0x40] ^= 1;
-        assert!(current(&region, 2).is_none());
+        assert_eq!(
+            current(&region, 2).unwrap_err(),
+            Error::NoValidBank(vec![Invalid::Checksum, Invalid::Checksum])
+        );
+        region[4] = b'N';
+        let e = current(&region, 2).unwrap_err();
+        assert_eq!(
+            e,
+            Error::NoValidBank(vec![Invalid::Header, Invalid::Checksum])
+        );
+        assert_eq!(
+            e.to_string(),
+            "no bank of the NVRAM region is valid: bank 0 has no nvram header, bank 1 fails \
+             its checksum"
+        );
+        let e = current(&region[..0x30], 2).unwrap_err();
+        assert_eq!(
+            e,
+            Error::Small {
+                len: 0x30,
+                banks: 2
+            }
+        );
+        assert_eq!(
+            e.to_string(),
+            "the NVRAM region's 0x30 bytes make 2 banks of under 0x20 bytes, too small for a \
+             header"
+        );
+        // Of two valid banks of one generation, the second is current.
+        let mut region = bank(0x100, 5);
+        region.extend(bank(0x100, 5));
+        assert_eq!(current(&region, 2).unwrap().index, 1);
     }
 
     /// A bank as the aux drive holds one: the header partition, `common`,
@@ -178,7 +280,7 @@ mod tests {
             b"a=1\0b=2\0com.apple.System.rtc-offset=0x1\0\0"
         );
         // The checksum covers the change, so the bank stays current.
-        assert!(current(&b, 1).is_some());
+        assert!(current(&b, 1).is_ok());
         assert!(!add_if_absent(&mut b, NAME, b"0x2"));
         // `system` is untouched.
         assert_eq!(&b[0x130..0x139], b"rtc=0x5\0\0");

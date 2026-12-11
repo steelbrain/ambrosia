@@ -233,7 +233,7 @@ fn boot_files() {
     expect(&want.isc_files, "SFR/current/apticket.der").check(&found.sfr_manifest);
     // NVRAM changes as the guest runs, so it is checked for a valid bank.
     assert_eq!(found.nvram_region.len(), 1 << 20);
-    assert!(nvram::current(&found.nvram_region, 2).is_some());
+    assert!(nvram::current(&found.nvram_region, 2).is_ok());
 }
 
 /// Reads the partition table and every container and volume, lists the boot
