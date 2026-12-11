@@ -136,6 +136,10 @@ read but couldn't be laid out:
 
 - `Kernel.Patch names <id>, which is not an entry of the kernel collection`:
   a patch's `Identifier` names no entry of the kernel collection.
+- `Kernel.Redirect <symbol> -> <to>: ...`: a redirect can't be made, for
+  the reason the line gives: its entry, its symbol or its target is
+  missing, or the jump wouldn't fit the function
+  ([Kernel > Redirect](../configuration.md#kernel--redirect)).
 - `kext <id>: ...`: the configured kext whose `CFBundleIdentifier` is
   `<id>` can't be placed, for the reason the line gives
   ([Kernel > Add](../configuration.md#kernel--add)).

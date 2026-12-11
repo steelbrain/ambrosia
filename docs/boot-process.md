@@ -421,8 +421,12 @@ Last, each `Kernel` > `Redirect` entry
 collection function's first 16 bytes into a jump to a placed kext's
 function at its run-time address: an early kext's slid, an Auxiliary KC
 kext's where the kernel loads that collection. The jump is
-`ldr x16, #8`, `br x16` and the address, x16 being a register a landing
-pad accepts an indirect branch from.
+`ldr x16, #8`, `br x16` and the address. The function is the symbol as
+the entry the redirect names defines it, and its 16 bytes must lie in
+that entry's executable segments with no other symbol starting among
+them (`redirect` in [`boot.rs`](../crates/ambrosia/src/boot.rs)). The
+redirects come after the PAC nop pass and the configuration's patches,
+so they replace what those wrote there.
 
 ## The device tree
 

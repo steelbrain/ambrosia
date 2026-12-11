@@ -70,6 +70,19 @@ pub struct FilesetEntry {
     pub fileoff: u64,
 }
 
+impl FilesetEntry {
+    /// This member's own symbols, as the linked (unslid) address of each, from
+    /// its `LC_SYMTAB` in the collection `d`. Unlike
+    /// [`Header::all_symbols`], a name another member also defines is this
+    /// member's definition.
+    pub fn symbols(&self, d: &[u8]) -> Result<BTreeMap<String, u64>, Error> {
+        let mut syms = BTreeMap::new();
+        let fo = usize::try_from(self.fileoff).map_err(|_| Error::Truncated)?;
+        entry_symbols(d, fo, &mut syms)?;
+        Ok(syms)
+    }
+}
+
 /// A Mach-O header and the load commands the firmware reads from it.
 #[derive(Debug, Clone)]
 pub struct Header {

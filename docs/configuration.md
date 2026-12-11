@@ -247,19 +247,27 @@ placed kext's function instead, each a dictionary:
 - `Enabled`, a boolean, default true. A redirect set to false is skipped.
 
 Ambrosia replaces the function's first 16 bytes with a jump to the kext's
-function at its run-time address: `ldr x16` of the address, then
-`br x16`. The kext's function takes the same arguments and returns what
-the function would; it must be ready when the function is first called,
-so a function the kernel calls before user space needs an `Early` kext.
-Each redirect logs where it jumps:
+function at its run-time address: `ldr x16, #8`, then `br x16`, then the
+address. It looks `Symbol` up in the symbol table of the entry
+`Identifier` names, not in the whole collection, since two entries can
+define the same name. The 16 bytes must all lie in one of that entry's
+executable segments, and no other symbol of the entry may start among
+them, so a function shorter than 16 bytes can't be redirected. The
+redirects are made after the PAC nop pass and the `Kernel` > `Patch`
+entries, so a redirect replaces whatever those wrote in the function's
+first 16 bytes. The kext's function takes the same arguments and returns
+what the function would; it must be ready when the function is first
+called, so a function the kernel calls before user space needs an `Early`
+kext. Each redirect logs where it jumps:
 
 ```text
 ambrosia: redirect __ZN12ExampleClass7examineEPv -> _example_examine at 0xfffffe0028a59000
 ```
 
-A redirect whose `Identifier` names no entry, whose `Symbol` the
-collection doesn't define, or whose `To` no placed kext exports stops the
-boot with `boot failed: Kernel.Redirect <symbol> -> <to>: <why>`.
+A redirect whose `Identifier` names no entry, whose `Symbol` that entry
+doesn't define, whose 16 bytes aren't all in that entry's code or hold
+the start of another symbol, or whose `To` no placed kext exports stops
+the boot with `boot failed: Kernel.Redirect <symbol> -> <to>: <why>`.
 
 ### Kernel > ExportVtableDiscriminators
 

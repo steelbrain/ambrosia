@@ -728,31 +728,13 @@ pub fn prepare(
     // The configuration's redirects: each function's first instructions
     // become a jump to a placed kext's function at its runtime address, an
     // early kext's slid, an AuxKC kext's where the kernel loads the AuxKC.
-    // x16 is the register a landing pad accepts an indirect branch from.
     for r in &config.redirects {
-        if !h.entries.iter().any(|e| e.id == r.identifier) {
-            return Err(Error::NoEntry(r.identifier.clone()));
-        }
-        let missing =
-            |what: &str| Error::Redirect(alloc::format!("{} -> {}: {what}", r.symbol, r.to));
-        let from = *symbols
-            .get(&r.symbol)
-            .ok_or_else(|| missing("the kernel collection doesn't define the symbol"))?;
         let to = early_exports
             .get(&r.to)
             .map(|va| va + slide)
             .or_else(|| aux_exports.get(&r.to).map(|o| aux_va + o))
-            .ok_or_else(|| missing("no placed kext exports the target"))?;
-        let at = from
-            .checked_sub(lo)
-            .map(|a| a as usize)
-            .ok_or_else(|| missing("the symbol is below the collection"))?;
-        let stub = kc
-            .get_mut(at..at + 16)
-            .ok_or_else(|| missing("the symbol is past the collection"))?;
-        stub[0..4].copy_from_slice(&0x5800_0050u32.to_le_bytes()); // ldr x16, #8
-        stub[4..8].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
-        stub[8..16].copy_from_slice(&to.to_le_bytes());
+            .ok_or_else(|| redirect_error(r, "no placed kext exports the target"))?;
+        redirect(kc, lo, &h, r, to)?;
         log(format_args!("redirect {} -> {} at {to:#x}", r.symbol, r.to));
     }
     if let Some(aux) = &aux_image {
@@ -1202,6 +1184,80 @@ pub fn prepare_restore(
     })
 }
 
+/// The length of the jump a redirect writes: `ldr x16, #8`, `br x16`, then
+/// the 8-byte address the `ldr` loads.
+const REDIRECT_LEN: u64 = 16;
+
+/// The error for the redirect `r`, which can't be made for the reason `why`.
+fn redirect_error(r: &config::Redirect, why: &str) -> Error {
+    Error::Redirect(alloc::format!("{} -> {}: {why}", r.symbol, r.to))
+}
+
+/// Writes the jump of the redirect `r` to `to` over the first 16 bytes of its
+/// function, in the collection `kc`, whose file offsets are its addresses
+/// less `lo`. The function is the symbol as the entry `r.identifier` defines
+/// it, since another member may define the same name. Its 16 bytes must lie
+/// in one of that entry's executable segments, and no other symbol of the
+/// entry may start among them: the jump would otherwise overwrite data, or
+/// the start of the function that follows a shorter one.
+fn redirect(
+    kc: &mut [u8],
+    lo: u64,
+    h: &Header,
+    r: &config::Redirect,
+    to: u64,
+) -> Result<(), Error> {
+    let fail = |why: &str| redirect_error(r, why);
+    let id = &r.identifier;
+    let e = h.entries.iter().find(|e| e.id == *id).ok_or_else(|| {
+        fail(&alloc::format!(
+            "{id} is not an entry of the kernel collection"
+        ))
+    })?;
+    let header = e
+        .vmaddr
+        .checked_sub(lo)
+        .and_then(|at| usize::try_from(at).ok())
+        .and_then(|at| kc.get(at..))
+        .ok_or_else(|| {
+            fail(&alloc::format!(
+                "{id}'s header is not in the kernel collection"
+            ))
+        })?;
+    let member = Header::parse_member(header).map_err(Error::Kernel)?;
+    let symbols = e.symbols(kc).map_err(Error::Kernel)?;
+    let from = *symbols
+        .get(&r.symbol)
+        .ok_or_else(|| fail(&alloc::format!("{id} doesn't define the symbol")))?;
+    let end = from
+        .checked_add(REDIRECT_LEN)
+        .ok_or_else(|| fail("the symbol's address is out of range"))?;
+    let in_code = member.segments.iter().any(|s| {
+        s.initprot & 4 != 0
+            && s.vmaddr <= from
+            && s.vmaddr.checked_add(s.vmsize).is_some_and(|e| end <= e)
+    });
+    if !in_code {
+        return Err(fail(&alloc::format!(
+            "its first 16 bytes are not all in one of {id}'s executable segments"
+        )));
+    }
+    if let Some((name, _)) = symbols.iter().find(|&(_, &v)| from < v && v < end) {
+        return Err(fail(&alloc::format!(
+            "{name} starts within its first 16 bytes, which the jump takes"
+        )));
+    }
+    let stub = from
+        .checked_sub(lo)
+        .and_then(|at| usize::try_from(at).ok())
+        .and_then(|at| kc.get_mut(at..at.checked_add(REDIRECT_LEN as usize)?))
+        .ok_or_else(|| fail("the function is not in the kernel collection"))?;
+    stub[0..4].copy_from_slice(&0x5800_0050u32.to_le_bytes()); // ldr x16, #8
+    stub[4..8].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
+    stub[8..16].copy_from_slice(&to.to_le_bytes());
+    Ok(())
+}
+
 /// Where `needle` first appears in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -1416,5 +1472,201 @@ mod tests {
         let v = trust_caches(&[&[1, 2, 3, 4], &[5, 6]]);
         assert_eq!(&v[..12], &[2, 0, 0, 0, 12, 0, 0, 0, 16, 0, 0, 0]);
         assert_eq!(&v[12..], &[1, 2, 3, 4, 5, 6]);
+    }
+
+    /// Where the redirect tests' collection is linked; its file offsets are
+    /// its addresses less this.
+    const BASE: u64 = 0xffff_0000_0000_0000;
+
+    /// A Mach-O header of `filetype` followed by `cmds`.
+    fn mach(filetype: u32, cmds: &[Vec<u8>]) -> Vec<u8> {
+        let size: usize = cmds.iter().map(Vec::len).sum();
+        let mut d = Vec::new();
+        for v in [
+            0xfeed_facfu32,
+            0x0100_000c,
+            2,
+            filetype,
+            cmds.len() as u32,
+            size as u32,
+            0,
+            0,
+        ] {
+            d.extend(v.to_le_bytes());
+        }
+        cmds.iter().for_each(|c| d.extend(c));
+        d
+    }
+
+    /// An `LC_SEGMENT_64` with no sections, at its file offset in the
+    /// collection.
+    fn segment_cmd(name: &str, vmaddr: u64, vmsize: u64, initprot: u32) -> Vec<u8> {
+        let mut c = Vec::new();
+        c.extend(0x19u32.to_le_bytes());
+        c.extend(72u32.to_le_bytes());
+        let mut n = [0u8; 16];
+        n[..name.len()].copy_from_slice(name.as_bytes());
+        c.extend(n);
+        for v in [vmaddr, vmsize, vmaddr - BASE, vmsize] {
+            c.extend(v.to_le_bytes());
+        }
+        for v in [initprot, initprot, 0, 0] {
+            c.extend(v.to_le_bytes());
+        }
+        c
+    }
+
+    /// An `LC_FILESET_ENTRY` naming the member whose header is at `fileoff`.
+    fn entry_cmd(id: &str, fileoff: u64) -> Vec<u8> {
+        let mut c = Vec::new();
+        c.extend(0x8000_0035u32.to_le_bytes());
+        c.extend(0u32.to_le_bytes());
+        c.extend((BASE + fileoff).to_le_bytes());
+        c.extend(fileoff.to_le_bytes());
+        c.extend(32u32.to_le_bytes());
+        c.extend(0u32.to_le_bytes());
+        c.extend(id.as_bytes());
+        c.push(0);
+        c.resize(c.len().next_multiple_of(8), 0);
+        let size = c.len() as u32;
+        c[4..8].copy_from_slice(&size.to_le_bytes());
+        c
+    }
+
+    /// An `LC_SYMTAB` whose tables are at these offsets in the collection.
+    fn symtab_cmd(symoff: u32, nsyms: u32, stroff: u32) -> Vec<u8> {
+        let mut c = Vec::new();
+        for v in [0x2u32, 24, symoff, nsyms, stroff, 0x100] {
+            c.extend(v.to_le_bytes());
+        }
+        c
+    }
+
+    /// A collection of two members. `com.example.k` has code at 0x1000 to
+    /// 0x2000 and data after it, and defines `_f` (a function of 0x80
+    /// bytes), `_short` (8 bytes, `_next` after it), `_d` in its data, and
+    /// `_edge` 8 bytes before its code ends. `com.apple.kernel` has code at
+    /// 0x3000 and defines a `_f` of its own there.
+    fn redirect_collection() -> Vec<u8> {
+        let mut kc = alloc::vec![0u8; 0x7000];
+        let mut at = |off: usize, bytes: &[u8]| kc[off..off + bytes.len()].copy_from_slice(bytes);
+        at(
+            0,
+            &mach(
+                12,
+                &[
+                    segment_cmd("__TEXT", BASE, 0x7000, 5),
+                    entry_cmd("com.example.k", 0x400),
+                    entry_cmd("com.apple.kernel", 0x800),
+                ],
+            ),
+        );
+        at(
+            0x400,
+            &mach(
+                11,
+                &[
+                    segment_cmd("__TEXT_EXEC", BASE + 0x1000, 0x1000, 5),
+                    segment_cmd("__DATA", BASE + 0x2000, 0x1000, 3),
+                    symtab_cmd(0x5000, 5, 0x6000),
+                ],
+            ),
+        );
+        at(
+            0x800,
+            &mach(
+                11,
+                &[
+                    segment_cmd("__TEXT_EXEC", BASE + 0x3000, 0x1000, 5),
+                    symtab_cmd(0x5100, 1, 0x6000),
+                ],
+            ),
+        );
+        let nlist = |strx: u32, value: u64| {
+            let mut e = Vec::new();
+            e.extend(strx.to_le_bytes());
+            e.extend([0x0f, 1, 0, 0]);
+            e.extend(value.to_le_bytes());
+            e
+        };
+        let k = [
+            (1, 0x1000),
+            (4, 0x1080),
+            (11, 0x1088),
+            (17, 0x2000),
+            (20, 0x1ff8),
+        ];
+        for (i, (strx, off)) in k.into_iter().enumerate() {
+            at(0x5000 + 16 * i, &nlist(strx, BASE + off));
+        }
+        at(0x5100, &nlist(1, BASE + 0x3000));
+        at(0x6000, b"\0_f\0_short\0_next\0_d\0_edge\0");
+        kc
+    }
+
+    fn redirect_to(identifier: &str, symbol: &str) -> config::Redirect {
+        config::Redirect {
+            identifier: identifier.into(),
+            symbol: symbol.into(),
+            to: "_g".into(),
+        }
+    }
+
+    #[test]
+    fn redirect_writes_a_jump_over_the_named_entrys_function() {
+        let mut kc = redirect_collection();
+        let h = Header::parse(&kc).unwrap();
+        let to = 0xffff_fe00_1234_5678u64;
+        redirect(&mut kc, BASE, &h, &redirect_to("com.example.k", "_f"), to).unwrap();
+        assert_eq!(&kc[0x1000..0x1004], &0x5800_0050u32.to_le_bytes());
+        assert_eq!(&kc[0x1004..0x1008], &0xd61f_0200u32.to_le_bytes());
+        assert_eq!(&kc[0x1008..0x1010], &to.to_le_bytes());
+        // The kernel's own _f, which wins the collection's symbol union, is
+        // not the one named.
+        assert!(kc[0x3000..0x3010].iter().all(|&b| b == 0));
+        redirect(
+            &mut kc,
+            BASE,
+            &h,
+            &redirect_to("com.apple.kernel", "_f"),
+            to,
+        )
+        .unwrap();
+        assert_eq!(&kc[0x3008..0x3010], &to.to_le_bytes());
+    }
+
+    #[test]
+    fn redirect_refuses_what_its_jump_would_overrun() {
+        let kc = redirect_collection();
+        let h = Header::parse(&kc).unwrap();
+        let fails = |id: &str, symbol: &str| {
+            let mut kc = kc.clone();
+            let e = redirect(&mut kc, BASE, &h, &redirect_to(id, symbol), 0x1234).unwrap_err();
+            assert_eq!(kc, redirect_collection(), "{e}");
+            e.to_string()
+        };
+        assert_eq!(
+            fails("com.example.k", "_short"),
+            "Kernel.Redirect _short -> _g: _next starts within its first 16 bytes, which the \
+             jump takes"
+        );
+        let not_code = "its first 16 bytes are not all in one of com.example.k's executable \
+                        segments";
+        assert_eq!(
+            fails("com.example.k", "_d"),
+            alloc::format!("Kernel.Redirect _d -> _g: {not_code}")
+        );
+        assert_eq!(
+            fails("com.example.k", "_edge"),
+            alloc::format!("Kernel.Redirect _edge -> _g: {not_code}")
+        );
+        assert_eq!(
+            fails("com.example.k", "_none"),
+            "Kernel.Redirect _none -> _g: com.example.k doesn't define the symbol"
+        );
+        assert_eq!(
+            fails("com.example.none", "_f"),
+            "Kernel.Redirect _f -> _g: com.example.none is not an entry of the kernel collection"
+        );
     }
 }
