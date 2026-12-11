@@ -131,8 +131,9 @@ pub struct Placement {
 pub enum Error {
     /// A node the template must have, by its path.
     Missing(&'static str),
-    /// The boot manifest or the LocalPolicy's doesn't parse.
-    Manifest(im4m::Error),
+    /// A manifest doesn't parse: which, the boot manifest or the
+    /// LocalPolicy's, and why.
+    Manifest(&'static str, im4m::Error),
     /// A root hash payload that isn't the 208-byte form.
     BadRootHash,
     /// arm-io's `ranges` aren't the one range every template has, don't
@@ -150,12 +151,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Missing(path) => write!(f, "the device tree template has no {path} node"),
-            Error::Manifest(e) => {
-                write!(
-                    f,
-                    "the boot manifest or the LocalPolicy's doesn't parse: {e}"
-                )
-            }
+            Error::Manifest(which, e) => write!(f, "{which} doesn't parse: {e}"),
             Error::BadRootHash => f.write_str("a root hash is not 208 bytes long"),
             Error::BadArmIoRanges => f.write_str(
                 "/arm-io's ranges are not one range that starts at or below the PCIe window \
@@ -169,12 +165,6 @@ impl fmt::Display for Error {
                 "/arm-io already has a node with display {i}'s name in Graphics.DisplayNode"
             ),
         }
-    }
-}
-
-impl From<im4m::Error> for Error {
-    fn from(e: im4m::Error) -> Self {
-        Error::Manifest(e)
     }
 }
 
@@ -469,8 +459,10 @@ pub fn populate(
     seed: &[u8; 48],
     restore: bool,
 ) -> Result<(), Error> {
-    let manifest = Manifest::parse(o.manifest)?;
-    let policy = Manifest::parse(o.policy)?;
+    let manifest =
+        Manifest::parse(o.manifest).map_err(|e| Error::Manifest("the boot manifest", e))?;
+    let policy =
+        Manifest::parse(o.policy).map_err(|e| Error::Manifest("the LocalPolicy's manifest", e))?;
     let boot_hash = sha384(o.manifest);
 
     fill_directives(tree, m)?;
@@ -976,6 +968,14 @@ mod tests {
             display_nodes: Vec::new(),
             avp_rtc: true,
         }
+    }
+
+    #[test]
+    fn a_manifest_error_names_the_manifest() {
+        assert_eq!(
+            Error::Manifest("the LocalPolicy's manifest", im4m::Error::NotManifest).to_string(),
+            "the LocalPolicy's manifest doesn't parse: its DER is not laid out as an IM4M"
+        );
     }
 
     #[test]

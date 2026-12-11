@@ -65,6 +65,10 @@ release's image is published with the release.
   region, or the region has no valid bank, with the check each bank fails,
   as `no bank of the NVRAM region is valid: bank 0 has no nvram header, bank 1 fails its checksum`
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+- A manifest that doesn't parse stops the boot with a line that names it,
+  `the boot manifest doesn't parse: ...` or
+  `the LocalPolicy's manifest doesn't parse: ...`, where one line named
+  both.
 
 ## 0.1.3 - Restore boot and multiple displays
 

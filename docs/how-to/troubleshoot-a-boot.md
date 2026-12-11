@@ -163,6 +163,9 @@ read but couldn't be laid out:
   such as when their chained fixups don't fit.
 - `Kernel.ExportVtableDiscriminators names <symbol>, which the kernel collection doesn't define`:
   an exported vtable symbol isn't in the kernel collection.
+- `the boot manifest doesn't parse: ...` or
+  `the LocalPolicy's manifest doesn't parse: ...`: that manifest, as read
+  from the disk, is not an IM4M Ambrosia can read.
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:
   `/arm-io` already has a node by the name `DisplayNode` gives display
   `<i>`, counting from 0.
