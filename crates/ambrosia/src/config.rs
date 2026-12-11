@@ -191,6 +191,10 @@ pub enum Error {
     /// Two enabled entries of `Kernel` > `Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// A kext's `CFBundleIdentifier` holds a NUL character: the path of its
+    /// Info.plist. The Auxiliary KC names the kext by a string a NUL ends, so
+    /// the kernel would find it under part of its name.
+    IdNul(String),
     /// An entry of `Kernel` > `Add` has an `Early` key: its index. Ambrosia
     /// places every kext in the Auxiliary KC, and a kext the configuration
     /// asks to start earlier would otherwise start later than it was meant
@@ -230,6 +234,11 @@ impl fmt::Display for Error {
             Error::KextTwice(id) => write!(
                 f,
                 "{config}: Kernel.Add names two kexts whose CFBundleIdentifier is {id}"
+            ),
+            Error::IdNul(file) => write!(
+                f,
+                "{file}: CFBundleIdentifier holds a NUL character, which would end the kext's \
+                 name in the Auxiliary KC"
             ),
             Error::Early(i) => write!(
                 f,
@@ -526,6 +535,10 @@ fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
         path: String::new(),
     };
     let id = required(&plist, &at, "CFBundleIdentifier", Value::as_str)?.to_string();
+    // The collection's fileset entry names the kext by a C string.
+    if id.contains('\0') {
+        return Err(Error::IdNul(info_path));
+    }
     let name = optional(&plist, &at, "CFBundleExecutable", Value::as_str)?
         .ok_or_else(|| Error::NoCode(path.to_string()))?;
     let exe = format!("{path}/Contents/MacOS/{name}");
@@ -569,6 +582,12 @@ mod tests {
 
     const KEXT_INFO: &[u8] = br#"<plist version="1.0"><dict>
         <key>CFBundleIdentifier</key><string>org.example.T</string>
+        <key>CFBundleExecutable</key><string>T</string>
+    </dict></plist>"#;
+
+    /// [`KEXT_INFO`] with `ID` for its identifier.
+    const KEXT_INFO_ID: &str = r#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>ID</string>
         <key>CFBundleExecutable</key><string>T</string>
     </dict></plist>"#;
 
@@ -657,6 +676,39 @@ mod tests {
             e.to_string(),
             "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is org.example.T"
         );
+    }
+
+    #[test]
+    fn refuses_an_identifier_with_a_nul() {
+        // As a character reference, which the plist decodes, and as a byte.
+        for id in ["org.example&#0;.T", "org.example\0.T"] {
+            let info = KEXT_INFO_ID.replace("ID", id);
+            let a = config(
+                r#"<dict><key>Kernel</key><dict><key>Add</key><array>
+                  <dict><key>BundlePath</key><string>Kexts/T.kext</string></dict>
+                </array></dict></dict>"#,
+                &[
+                    (
+                        "Kexts/T.kext/Contents/Info.plist",
+                        0o100644,
+                        info.as_bytes(),
+                    ),
+                    ("Kexts/T.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
+                ],
+            );
+            let b = Bundle::parse(&a).unwrap();
+            let e = Config::read(&b).unwrap_err();
+            assert_eq!(
+                e,
+                Error::IdNul("Kexts/T.kext/Contents/Info.plist".into()),
+                "{id}"
+            );
+            assert_eq!(
+                e.to_string(),
+                "Kexts/T.kext/Contents/Info.plist: CFBundleIdentifier holds a NUL character, \
+                 which would end the kext's name in the Auxiliary KC"
+            );
+        }
     }
 
     #[test]

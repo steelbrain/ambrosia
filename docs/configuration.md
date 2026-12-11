@@ -130,6 +130,9 @@ Each enabled entry's kext must have a `CFBundleIdentifier` of its own,
 since the kernel holds one kext by a name: two with one identifier stop
 the boot with
 `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`.
+An identifier with a NUL character in it, as a byte or as `&#0;`, stops
+the boot with
+`bad configuration: <path>/Contents/Info.plist: CFBundleIdentifier holds a NUL character, which would end the kext's name in the Auxiliary KC`.
 
 Ambrosia places every enabled kext that has an executable in one Auxiliary
 kernel collection that it builds in memory, and the kernel loads it and
@@ -418,6 +421,7 @@ the same problems on the host, with the firmware's own parsers.
 - `bad configuration: config.plist: Graphics.DisplayNode names <name> twice`.
 - `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`:
   two enabled entries of `Kernel` > `Add` name kexts with one identifier.
+- `bad configuration: <path>/Contents/Info.plist: CFBundleIdentifier holds a NUL character, which would end the kext's name in the Auxiliary KC`.
 - `bad configuration: config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`:
   an entry of `Kernel` > `Add` has an `Early` key.
 - `bad configuration: config.plist: Kernel.Add names <path>, but the bundle has no <path>/Contents/Info.plist`:

@@ -62,6 +62,9 @@ pub enum Error {
     /// Two enabled entries of `Kernel.Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// A kext's `CFBundleIdentifier` holds a NUL character: its Info.plist's
+    /// path in the bundle.
+    IdNul(String),
     /// An entry of `Kernel.Add` has an `Early` key, which the firmware
     /// refuses: the entry's key path, such as `Kernel.Add[0]`.
     Early(String),
@@ -223,6 +226,11 @@ impl fmt::Display for Error {
                 f,
                 "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is {id}; \
                  the kernel can hold only one kext by a name"
+            ),
+            Error::IdNul(file) => write!(
+                f,
+                "{file}: CFBundleIdentifier holds a NUL character; the firmware names the kext \
+                 in the Auxiliary KC by a string a NUL ends"
             ),
             Error::Early(key) => write!(
                 f,

@@ -14,6 +14,12 @@ release's image is published with the release.
   stop the boot with a configuration error, and `ambrosia-bundle` refuses
   them, since the kernel holds one kext by a name
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A kext whose `CFBundleIdentifier` holds a NUL character, as a byte or as
+  `&#0;`, stops the boot with
+  `bad configuration: <path>/Contents/Info.plist: CFBundleIdentifier holds a NUL character, which would end the kext's name in the Auxiliary KC`,
+  and `ambrosia-bundle` refuses it, where the boot stopped later with
+  `kext <id>: the Auxiliary KC has no fileset entry for it`
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - An entry under `Kernel` > `Add` with an `Early` key stops the boot with
   `config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`,
   and `ambrosia-bundle` refuses it, so that a kext meant to start before

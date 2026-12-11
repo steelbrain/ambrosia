@@ -170,6 +170,7 @@ fn config_error(e: config::Error) -> Error {
         config::Error::DisplayNode(key) => Error::DisplayNode(key),
         config::Error::DisplayNodeTwice(name) => Error::DisplayNodeTwice(name),
         config::Error::KextTwice(id) => Error::KextTwice(id),
+        config::Error::IdNul(file) => Error::IdNul(file),
         config::Error::Early(i) => Error::Early(format!("Kernel.Add[{i}]")),
         config::Error::NoKext(path) => Error::NoKext(path),
         config::Error::NoExecutable(path) => Error::NoExecutable(path),
