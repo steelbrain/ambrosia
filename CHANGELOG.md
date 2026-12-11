@@ -30,6 +30,11 @@ release's image is published with the release.
   Preboot volume, or the path being looked up, listed or read, as in
   `/<group>/boot/active in the main container's Preboot volume: APFS: ...`
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+- A container without exactly one volume of a role the boot needs stops
+  the boot with a line that names the container and says whether it has
+  none or how many, as `the main container has no System volume` or
+  `the iBoot system container has 2 Preboot volumes, not one`
+  ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

@@ -283,6 +283,14 @@ pub(crate) fn image() -> Vec<u8> {
     disk
 }
 
+/// The disk of [`image`], with the volume listed twice in the latest
+/// checkpoint's superblock, so that the container has two Preboot volumes.
+pub(crate) fn image_with_two_preboots() -> Vec<u8> {
+    let mut disk = image();
+    reseal(&mut disk, DESC, |b| put(b, 192, &VOL_OID.to_le_bytes()));
+    disk
+}
+
 /// Changes a block of the image and stores its checksum again.
 fn reseal(disk: &mut [u8], block: usize, change: impl FnOnce(&mut [u8])) {
     let at = FIRST_LBA as usize * SECTOR + block * BS;

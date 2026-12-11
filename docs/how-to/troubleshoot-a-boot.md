@@ -123,8 +123,11 @@ read, or a partition, volume or file isn't where Ambrosia looks for it.
 - `the disk has no single APFS partition`, or `... iBoot system container
   partition`: the root disk isn't a macOS disk, or holds more than one
   container of that kind. Ambrosia boots a disk with one macOS install.
-- `the container has no single System volume`, or another role: the APFS
-  container has no such volume, or more than one.
+- `the main container has no System volume`, or
+  `... has <n> System volumes, not one`, or another container or role: the
+  APFS container has no such volume, or more than one. The main container
+  must have one System volume and one Preboot volume, and the iBoot system
+  container one Preboot volume.
 - `<where>: APFS: ...`: the APFS reader found something it can't read,
   such as a block that fails its checksum, a container larger than its
   partition, or an encrypted or compressed file. `<where>` names the

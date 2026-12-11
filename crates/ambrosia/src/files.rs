@@ -110,8 +110,17 @@ pub enum Error<E> {
     /// The root disk's partition of this kind runs from LBA 0 to the last
     /// LBA, 2^64 sectors, more than a sector count holds.
     PartitionTooLarge(&'static str),
-    /// The container has no volume of this role, or more than one.
-    Volume(Role),
+    /// A container has no volume of this role, or more than one.
+    Volume {
+        /// The container: `the main container` or `the iBoot system
+        /// container`.
+        container: &'static str,
+        /// The role looked for.
+        role: Role,
+        /// How many volumes of the role the container has: 0, or more than
+        /// one.
+        count: usize,
+    },
     /// The main container's System volume is in no volume group.
     NoGroup,
     /// `/<group>/boot/active` doesn't name a boot directory.
@@ -151,7 +160,16 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
                 f,
                 "the {kind} partition holds 2^64 sectors, more than a sector count holds"
             ),
-            Error::Volume(role) => write!(f, "the container has no single {role} volume"),
+            Error::Volume {
+                container,
+                role,
+                count: 0,
+            } => write!(f, "{container} has no {role} volume"),
+            Error::Volume {
+                container,
+                role,
+                count,
+            } => write!(f, "{container} has {count} {role} volumes, not one"),
             Error::NoGroup => f.write_str("the System volume is in no volume group"),
             Error::BadActive => f.write_str("boot/active names no boot directory"),
             Error::Policy => f.write_str("LocalPolicy holds no single policy"),
@@ -236,16 +254,27 @@ fn partition<E>(table: &Gpt, kind: &str, what: &'static str) -> Result<(u64, u64
     Ok((p.first_lba, sectors))
 }
 
-/// The index of the container's one volume of this role.
-fn volume<D: BlockDevice>(c: &Container<D>, role: Role) -> Result<usize, Error<D::Error>> {
-    let mut found = c
+/// The index of the container's one volume of this role. `name` names the
+/// container in errors.
+fn volume<D: BlockDevice>(
+    c: &Container<D>,
+    name: &'static str,
+    role: Role,
+) -> Result<usize, Error<D::Error>> {
+    let found: Vec<usize> = c
         .volumes()
         .iter()
         .enumerate()
-        .filter(|(_, v)| v.role == role);
-    match (found.next(), found.next()) {
-        (Some((i, _)), None) => Ok(i),
-        _ => Err(Error::Volume(role)),
+        .filter(|(_, v)| v.role == role)
+        .map(|(i, _)| i)
+        .collect();
+    match found[..] {
+        [i] => Ok(i),
+        _ => Err(Error::Volume {
+            container: name,
+            role,
+            count: found.len(),
+        }),
     }
 }
 
@@ -274,7 +303,7 @@ struct Preboot<'c, D: BlockDevice> {
 impl<'c, D: BlockDevice> Preboot<'c, D> {
     /// Opens the one Preboot volume of `c`, which errors name `name`.
     fn open(c: &'c mut Container<D>, name: &'static str) -> Result<Self, Error<D::Error>> {
-        let index = volume(c, Role::Preboot)?;
+        let index = volume(c, name, Role::Preboot)?;
         let volume = c.volume(index).map_err(|error| Error::Apfs {
             place: Place::Preboot(name),
             error,
@@ -372,7 +401,7 @@ pub fn read_all<D: BlockDevice>(
     let (isc_at, isc_sectors) = partition(&table, ISC_TYPE, "iBoot system container")?;
 
     let mut main = open_container(&mut *root, main_at, main_sectors, MAIN)?;
-    let system = volume(&main, Role::System)?;
+    let system = volume(&main, MAIN, Role::System)?;
     let group = main.volumes()[system].group.ok_or(Error::NoGroup)?;
     let volume_group = group.to_string();
     let mut preboot = Preboot::open(&mut main, MAIN)?;
@@ -603,6 +632,48 @@ mod tests {
             at(Place::Path(MAIN, "/G/boot/active".into())),
             "/G/boot/active in the main container's Preboot volume: APFS: block 0x1234 \
              fails its checksum"
+        );
+    }
+
+    #[test]
+    fn names_the_container_and_count_of_a_missing_or_repeated_volume() {
+        use crate::apfs::synthetic::{FIRST_LBA, SECTORS, image, image_with_two_preboots};
+        let c = open_container(Mem(image()), FIRST_LBA, SECTORS, MAIN).unwrap();
+        assert!(matches!(volume(&c, MAIN, Role::Preboot), Ok(0)));
+        assert!(matches!(
+            volume(&c, MAIN, Role::System),
+            Err(Error::Volume {
+                container: MAIN,
+                role: Role::System,
+                count: 0
+            })
+        ));
+        let mut c =
+            open_container(Mem(image_with_two_preboots()), FIRST_LBA, SECTORS, ISC).unwrap();
+        assert!(matches!(
+            Preboot::open(&mut c, ISC),
+            Err(Error::Volume {
+                container: ISC,
+                role: Role::Preboot,
+                count: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn volume_error_text_says_none_or_how_many() {
+        let text = |container, count| {
+            Error::<&str>::Volume {
+                container,
+                role: Role::Preboot,
+                count,
+            }
+            .to_string()
+        };
+        assert_eq!(text(MAIN, 0), "the main container has no Preboot volume");
+        assert_eq!(
+            text(ISC, 2),
+            "the iBoot system container has 2 Preboot volumes, not one"
         );
     }
 
