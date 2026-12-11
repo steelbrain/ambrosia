@@ -96,10 +96,9 @@ so a misspelt one would otherwise go unnoticed. A warning doesn't stop the
 tool.
 
 The firmware makes the same checks as it boots, and stops the boot on a
-failure, with two exceptions: it doesn't check a kext's CPU type, and it
-ignores a kext that `config.plist` doesn't name. The tool refuses both: a
-kext built for another CPU can't run in an arm64e kernel, and a kext that
-`config.plist` doesn't name is never placed.
+failure, with one exception: it ignores a kext that `config.plist` doesn't
+name. The tool refuses one, since a kext that `config.plist` doesn't name
+is never placed.
 
 The tool can't check what depends on the guest, which it doesn't have, and
 it sizes the Auxiliary kernel collection without building it. The firmware
