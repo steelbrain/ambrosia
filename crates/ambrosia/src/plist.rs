@@ -107,6 +107,7 @@ pub fn parse(text: &[u8]) -> Result<Value, Error> {
         s: text,
         at: 0,
         ids: Vec::new(),
+        replaying: false,
         copy_budget: text.len(),
     };
     p.misc()?;
@@ -133,6 +134,8 @@ pub fn parse(text: &[u8]) -> Result<Value, Error> {
 
 /// An opening or empty-element tag, with the attributes the parser uses.
 struct Tag<'a> {
+    /// The offset of its `<`.
+    at: usize,
     name: &'a [u8],
     /// Its `ID` attribute.
     id: Option<&'a [u8]>,
@@ -148,8 +151,17 @@ struct Parser<'a> {
     s: &'a [u8],
     /// The offset of the next byte to read.
     at: usize,
-    /// The values given an `ID`, for `IDREF`s later in the document.
-    ids: Vec<(&'a [u8], Value)>,
+    /// The elements given an `ID`, for `IDREF`s later in the document: the
+    /// ID, and the offsets of the element's `<` and of the byte after its
+    /// end, in the order the elements end. An `IDREF` parses the element
+    /// again rather than copy a value kept here, so that the table holds no
+    /// copy of the values it names. An `IDREF` sees the elements that end
+    /// before it, so one inside an element parsed again sees what it saw
+    /// the first time.
+    ids: Vec<(&'a [u8], usize, usize)>,
+    /// Whether an `IDREF`'s element is being parsed again: its IDs are in
+    /// the table already, and its own `IDREF`s are charged with it.
+    replaying: bool,
     /// How much more `IDREF`s may copy, as [`measure`] counts it. A copy
     /// can hold earlier copies, so without a limit a short document could
     /// unfold into an exponentially large value. It starts at the
@@ -201,9 +213,11 @@ impl<'a> Parser<'a> {
         if self.rest().first() != Some(&b'<') || self.rest().get(1) == Some(&b'/') {
             return Err(self.err("expected an element"));
         }
+        let at = self.at;
         self.at += 1;
         let name = self.name()?;
         let mut tag = Tag {
+            at,
             name,
             id: None,
             idref: None,
@@ -308,22 +322,28 @@ impl<'a> Parser<'a> {
             return Err(self.err("nested too deeply"));
         }
         if let Some(r) = tag.idref {
-            let v = self
-                .ids
+            let seen = self.ids.partition_point(|&(_, _, end)| end <= tag.at);
+            let &(_, start, _) = self.ids[..seen]
                 .iter()
                 .rev()
-                .find(|(id, _)| *id == r)
-                .map(|(_, v)| v)
+                .find(|(id, ..)| *id == r)
                 .ok_or_else(|| self.err("IDREF to no ID"))?;
-            let (levels, size) = measure(v);
-            if depth + levels > MAX_DEPTH + 1 {
-                return Err(self.err("nested too deeply"));
+            // The element is parsed again at this depth, where its copy
+            // goes, so the depth limit applies to the copy. Its own IDREFs
+            // are charged with it, once, at the outermost copy.
+            let (at, replaying) = (self.at, self.replaying);
+            self.at = start;
+            self.replaying = true;
+            let v = self.open().and_then(|t| self.value(t, depth));
+            self.at = at;
+            self.replaying = replaying;
+            let v = v.map_err(|e| Error { at, what: e.what })?;
+            if !replaying {
+                self.copy_budget = self
+                    .copy_budget
+                    .checked_sub(measure(&v).1)
+                    .ok_or_else(|| self.err("IDREFs copy too much"))?;
             }
-            self.copy_budget = self
-                .copy_budget
-                .checked_sub(size)
-                .ok_or_else(|| self.err("IDREFs copy too much"))?;
-            let v = v.clone();
             if !tag.empty {
                 self.close(tag.name)?;
             }
@@ -386,8 +406,10 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.err("unknown element")),
         };
-        if let Some(id) = id {
-            self.ids.push((id, v.clone()));
+        if let Some(id) = id
+            && !self.replaying
+        {
+            self.ids.push((id, tag.at, self.at));
         }
         Ok(v)
     }
@@ -685,6 +707,39 @@ mod tests {
         .unwrap();
         assert_eq!(v.get("B").unwrap().as_str(), Some("x"));
         assert_eq!(v.get("M").unwrap().as_u64(), Some(0xffff_fe00_0700_4000));
+    }
+
+    #[test]
+    fn an_idref_copies_the_value_as_it_was_first_parsed() {
+        // The array with ID 1 refers to ID 0, which is given again after
+        // it; its copy still holds the first ID 0's value, and an IDREF after
+        // the second ID 0 gets the second's.
+        let v = parse(
+            br#"<array><string ID="0">a</string><array ID="1"><string ID="2">c</string><string IDREF="0"/><string IDREF="2"/></array><string ID="0">b</string><array IDREF="1"/><string IDREF="0"/></array>"#,
+        )
+        .unwrap();
+        let Value::Array(a) = v else { panic!("{v:?}") };
+        fn strings(v: &Value) -> Vec<&str> {
+            let a = v.as_array().unwrap();
+            a.iter().map(|s| s.as_str().unwrap()).collect()
+        }
+        assert_eq!(strings(&a[1]), ["c", "a", "c"]);
+        assert_eq!(strings(&a[3]), ["c", "a", "c"]);
+        assert_eq!(a[4].as_str(), Some("b"));
+        // Inside the copied element, an IDREF before an ID given again in
+        // the same element still means the earlier one.
+        let v = parse(
+            br#"<array><string ID="0">a</string><array ID="1"><string IDREF="0"/><string ID="0">b</string><string IDREF="0"/></array><array IDREF="1"/></array>"#,
+        )
+        .unwrap();
+        assert_eq!(strings(&v.as_array().unwrap()[2]), ["a", "b", "b"]);
+        // An element can't refer to itself: its ID is given when it ends.
+        assert_eq!(
+            parse(br#"<array ID="0"><array IDREF="0"/></array>"#)
+                .unwrap_err()
+                .what,
+            "IDREF to no ID"
+        );
     }
 
     #[test]
