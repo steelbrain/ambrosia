@@ -21,6 +21,8 @@ disk.
 - `ram`: how the firmware uses guest RAM until the kernel runs: where the
   bundle, the heap and a restore ramdisk are, and which RAM the boot may
   write.
+- `restore`: the restore bundle, the IPSW's restore objects that boot the
+  installer's restore OS in place of the installed system.
 - `auxkc`: builds the Auxiliary kernel collection that holds the
   configuration's kexts.
 - `place`: places one kext in that collection: copies its segments,
