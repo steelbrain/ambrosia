@@ -182,6 +182,9 @@ read but couldn't be laid out:
   the kexts are too large; place fewer. A line that the kernel's static
   memory or the kernel collection ends past an address means the guest's
   RAM is too small; give it more.
+- `RAM starts at <address>, which is not on a 32 MiB boundary, so its first 32 MiB are not one of the blocks the kernel maps itself in`:
+  the machine's RAM doesn't start where vmapple's does, at 4 GiB, or at
+  another multiple of 32 MiB.
 - `RAM the boot may write doesn't hold <what> where the layout puts it`:
   the layout puts `<what>`, such as the device tree or the ramdisk, where
   RAM ends or where the firmware keeps the bundle and its heap. Give the

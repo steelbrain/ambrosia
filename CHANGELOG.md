@@ -74,6 +74,11 @@ release's image is published with the release.
   `the boot manifest doesn't parse: ...` or
   `the LocalPolicy's manifest doesn't parse: ...`, where one line named
   both.
+- RAM that doesn't start on a 32 MiB boundary stops the boot with
+  `RAM starts at <address>, which is not on a 32 MiB boundary, so its first 32 MiB are not one of the blocks the kernel maps itself in`,
+  where the layout took RAM's first 32 MiB for one of the kernel's blocks
+  without a check
+  ([docs/boot-process.md](docs/boot-process.md#the-memory-layout)).
 - A boot manifest without a `CHIP` or `BORD`, or with one that isn't the
   machine's, 0xfe00 and 0x20 on vmapple, stops the boot with
   `the boot manifest has no <property>, so it names no machine it was personalized for`

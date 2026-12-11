@@ -41,6 +41,18 @@ const PAGE: u64 = 0x4000;
 /// The size of the blocks the kernel maps itself with.
 const BLOCK: u64 = 32 << 20;
 
+/// Checks that RAM starts on a 32 MiB boundary. The layout puts the kernel
+/// collection, and the trust caches right below it, in RAM's first 32 MiB,
+/// so that they share one of the 32 MiB blocks the kernel maps itself in:
+/// 26.6.2 and later map nothing below the collection's block early on.
+fn check_ram_base(m: &Machine) -> Result<(), Error> {
+    if m.ram_base.is_multiple_of(BLOCK) {
+        Ok(())
+    } else {
+        Err(Error::RamBase(m.ram_base))
+    }
+}
+
 /// Rounds `n` up to a whole number of 16 KiB pages, or `None` on overflow.
 fn page_up(n: u64) -> Option<u64> {
     n.checked_next_multiple_of(PAGE)
@@ -145,6 +157,8 @@ pub enum Error {
     Overflow(&'static str),
     /// Reading a donor vtable's PAC discriminators for the handover failed.
     Vtdisc(crate::vtdisc::Error),
+    /// RAM starts at this address, which is not on a 32 MiB boundary.
+    RamBase(u64),
 }
 
 impl fmt::Display for Error {
@@ -194,6 +208,11 @@ impl fmt::Display for Error {
             ),
             Error::Overflow(what) => write!(f, "an address or size is out of range: {what}"),
             Error::Vtdisc(e) => write!(f, "{e}"),
+            Error::RamBase(at) => write!(
+                f,
+                "RAM starts at {at:#x}, which is not on a 32 MiB boundary, so its first 32 MiB \
+                 are not one of the blocks the kernel maps itself in"
+            ),
         }
     }
 }
@@ -413,6 +432,7 @@ pub fn prepare(
     seed: &[u8; 48],
     log: &mut dyn FnMut(fmt::Arguments<'_>),
 ) -> Result<Handoff, Error> {
+    check_ram_base(m)?;
     let ram_end = m.ram_base + m.ram_size;
 
     let template = unpack("devicetree", f.device_tree)?;
@@ -502,8 +522,9 @@ pub fn prepare(
     // trust caches above the collection. The device tree goes above it:
     // early on, 14.6.1 maps nothing below the collection, and 26.6.2 nothing
     // below its block. So the collection goes at a random page in RAM's
-    // first 32 MiB (a block, since RAM starts on one) that leaves room for
-    // the trust caches, and the slide (below) matches it there.
+    // first 32 MiB (a block, since RAM starts on one, as `check_ram_base`
+    // made sure) that leaves room for the trust caches, and the slide (below)
+    // matches it there.
     let random = |at: usize| u64::from_le_bytes(seed[at..at + 8].try_into().unwrap());
     let phys_base = m.ram_base;
     // Every configured kext rides in one Auxiliary KC,
@@ -924,6 +945,7 @@ pub fn prepare_restore(
     seed: &[u8; 48],
     log: &mut dyn FnMut(fmt::Arguments<'_>),
 ) -> Result<Handoff, Error> {
+    check_ram_base(m)?;
     let ram_end = m.ram_base + m.ram_size;
     let phys_base = m.ram_base;
 
@@ -1355,6 +1377,120 @@ pub(crate) fn insert_prelink(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RAM that holds nothing: the boot may write none of it.
+    struct NoRam;
+
+    impl Memory for NoRam {
+        fn bytes(&mut self, _: u64, _: usize) -> Option<&mut [u8]> {
+            None
+        }
+    }
+
+    fn machine(ram_base: u64) -> Machine {
+        Machine {
+            ram_base,
+            ram_size: 0x2_0000_0000,
+            pcie_window: (0x5000_0000, 0x1fff_0000),
+            cpus: 4,
+            ecid: 1,
+            rnd: 0x6a5a_78a3,
+            serial: "1234".into(),
+            model: "VM0001".into(),
+            region: "D/A".into(),
+            soc_name: "Apple M1 (Virtual)".into(),
+            platform_name: "vmapple2".into(),
+            chip_id: 0xfe00,
+            board_id: 0x20,
+            display: None,
+            display_nodes: Vec::new(),
+            avp_rtc: true,
+        }
+    }
+
+    /// RAM that doesn't start on a 32 MiB boundary stops both boots before
+    /// they read anything, with the address named; RAM that does goes on to
+    /// read the files, here empty.
+    #[test]
+    fn ram_must_start_on_a_32_mib_boundary() {
+        let files = Files {
+            volume_group: "",
+            boot_dir: "",
+            manifest: &[],
+            kernel: &[],
+            device_tree: &[],
+            root_hash: &[],
+            base_root_hash: &[],
+            static_trust_cache: &[],
+            base_trust_cache: &[],
+            policy: &[],
+            sfr_manifest: &[],
+            nvram_region: &[],
+        };
+        let config = Config::default();
+        let boot = |base| {
+            prepare(
+                &machine(base),
+                &files,
+                &config,
+                &mut NoRam,
+                0,
+                &[0; 48],
+                &mut |_| {},
+            )
+            .map(|_| ())
+        };
+        assert_eq!(boot(0x1_0000_4000), Err(Error::RamBase(0x1_0000_4000)));
+        assert_eq!(boot(0x1_0100_0000), Err(Error::RamBase(0x1_0100_0000)));
+        assert!(matches!(
+            boot(0x1_0000_0000),
+            Err(Error::Image("devicetree", _))
+        ));
+        assert!(matches!(
+            boot(0x7000_0000),
+            Err(Error::Image("devicetree", _))
+        ));
+
+        let empty = Payload {
+            kind: *b"krnl",
+            description: &[],
+            data: &[],
+            packing: img4::Packing::Raw,
+            size: None,
+        };
+        let input = crate::restore::Input {
+            kernelcache: empty,
+            device_tree: empty,
+            trust_cache: empty,
+            ramdisk: empty,
+            apticket: &[],
+            policy: &[],
+            nonce: &[],
+            boot_args: "",
+        };
+        let restore = |base| {
+            prepare_restore(
+                &machine(base),
+                &input,
+                &[],
+                &mut NoRam,
+                0,
+                &[0; 48],
+                &mut |_| {},
+            )
+            .map(|_| ())
+        };
+        assert_eq!(restore(0x1_0000_4000), Err(Error::RamBase(0x1_0000_4000)));
+        assert_eq!(
+            restore(0x1_0000_0000),
+            Err(Error::Image("restore devicetree", img4::Error::BadSize))
+        );
+        assert_eq!(
+            Error::RamBase(0x1_0000_4000).to_string(),
+            "RAM starts at 0x100004000, which is not on a 32 MiB boundary, so its first 32 MiB \
+             are not one of the blocks the kernel maps itself in"
+        );
+    }
 
     #[test]
     fn pac_keys_differ() {

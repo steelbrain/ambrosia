@@ -279,6 +279,9 @@ From the bottom of RAM:
 - The kernel collection goes at a random 16 KiB page in RAM's first
   32 MiB, leaving room below it in the same 32 MiB block for the trust
   caches, and for the Auxiliary KC when the configuration adds a kext.
+  RAM's first 32 MiB are one block because RAM starts on a 32 MiB
+  boundary, as vmapple's does at 4 GiB. RAM that doesn't stops the boot
+  with `RAM starts at <address>, which is not on a 32 MiB boundary, so its first 32 MiB are not one of the blocks the kernel maps itself in`.
   26.6.2 and 27.0.1 panic on trust caches above the collection, and the
   kernel's VM bootstrap requires the Auxiliary KC's lowest segment to lie
   below the Boot KC's, so both sit below the collection.
