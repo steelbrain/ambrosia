@@ -177,7 +177,8 @@ impl Header {
             entry: None,
             uuid: None,
         };
-        for (cmd, c) in load_commands(d)? {
+        for c in load_commands(d)? {
+            let (cmd, c) = c?;
             match cmd {
                 LC_SEGMENT_64 => h.segments.push(Segment {
                     name: cstr(c.get(8..24).ok_or(Error::Truncated)?),
@@ -249,29 +250,63 @@ impl Header {
 }
 
 /// The load commands of the Mach-O header at the start of `d`, each as its
-/// `cmd` and its `cmdsize` bytes. Every command is at least 8 bytes and lies
-/// within the header's `sizeofcmds`, which lies within `d`, so a reader of a
-/// command's fields checks them against its bytes alone.
-pub(crate) fn load_commands(d: &[u8]) -> Result<Vec<(u32, &[u8])>, Error> {
-    let ncmds = u32_at(d, 16)? as usize;
+/// `cmd` and its `cmdsize` bytes. The header's `sizeofcmds` must lie within
+/// `d`, and every command must be at least 8 bytes and lie within
+/// `sizeofcmds`, so a reader of a command's fields checks them against its
+/// bytes alone. The commands are checked one by one as they are taken, and
+/// nothing is allocated, whatever `ncmds` and `sizeofcmds` say.
+pub(crate) fn load_commands(d: &[u8]) -> Result<LoadCommands<'_>, Error> {
+    let ncmds = u32_at(d, 16)?;
     let sizeofcmds = u32_at(d, 20)? as usize;
     let end = 32usize.checked_add(sizeofcmds).ok_or(Error::Truncated)?;
     if end > d.len() {
         return Err(Error::Truncated);
     }
-    // Each command takes at least 8 bytes, so no more than this many fit.
-    let mut cmds = Vec::with_capacity(ncmds.min(sizeofcmds / 8));
-    let mut at = 32;
-    for _ in 0..ncmds {
-        let cmd = u32_at(d, at)?;
-        let size = u32_at(d, at + 4)? as usize;
-        if size < 8 || at + size > end {
+    Ok(LoadCommands {
+        d,
+        at: 32,
+        end,
+        left: ncmds,
+    })
+}
+
+/// The load commands of a Mach-O header, from [`load_commands`]. After one
+/// that fails its checks, it gives no more.
+pub(crate) struct LoadCommands<'a> {
+    d: &'a [u8],
+    /// Where the next command starts.
+    at: usize,
+    /// Where the header's `sizeofcmds` ends.
+    end: usize,
+    /// How many commands are left of the header's `ncmds`.
+    left: u32,
+}
+
+impl<'a> LoadCommands<'a> {
+    /// The command at `at`, checked, and `at` moved past it.
+    fn take(&mut self) -> Result<(u32, &'a [u8]), Error> {
+        let cmd = u32_at(self.d, self.at)?;
+        let size = u32_at(self.d, self.at + 4)? as usize;
+        if size < 8 || self.at + size > self.end {
             return Err(Error::Truncated);
         }
-        cmds.push((cmd, &d[at..at + size]));
-        at += size;
+        let c = &self.d[self.at..self.at + size];
+        self.at += size;
+        Ok((cmd, c))
     }
-    Ok(cmds)
+}
+
+impl<'a> Iterator for LoadCommands<'a> {
+    type Item = Result<(u32, &'a [u8]), Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.left = self.left.checked_sub(1)?;
+        let c = self.take();
+        if c.is_err() {
+            self.left = 0;
+        }
+        Some(c)
+    }
 }
 
 /// Reads one fileset entry's external symbols into `syms`, as the linked
@@ -279,7 +314,8 @@ pub(crate) fn load_commands(d: &[u8]) -> Result<Vec<(u32, &[u8])>, Error> {
 /// header offset in it. A later entry's definition of a name overwrites an
 /// earlier one.
 fn entry_symbols(d: &[u8], fo: usize, syms: &mut BTreeMap<String, u64>) -> Result<(), Error> {
-    for (cmd, c) in load_commands(d.get(fo..).ok_or(Error::Truncated)?)? {
+    for c in load_commands(d.get(fo..).ok_or(Error::Truncated)?)? {
+        let (cmd, c) = c?;
         if cmd == LC_SYMTAB {
             // The table's offsets are the collection's, not the entry's.
             let symoff = u32_at(c, 8)? as usize;
@@ -512,6 +548,23 @@ mod tests {
         d.push(0);
         let h = Header::parse(&d).unwrap();
         assert_eq!(h.all_symbols(&d).unwrap_err(), Error::Truncated);
+    }
+
+    /// An `ncmds` far past what `sizeofcmds` holds stops at the first command
+    /// that doesn't fit, with `Truncated`, and the commands before it are
+    /// given as they are.
+    #[test]
+    fn ncmds_past_sizeofcmds() {
+        let mut d = header(&[segment("__TEXT", 0, 0x4000)]);
+        d[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(Header::parse(&d).unwrap_err(), Error::Truncated);
+        let mut cmds = load_commands(&d).unwrap();
+        assert_eq!(cmds.next().unwrap().unwrap().0, LC_SEGMENT_64);
+        assert_eq!(cmds.next(), Some(Err(Error::Truncated)));
+        assert_eq!(cmds.next(), None);
+        // With bytes past sizeofcmds that look like a command, as well.
+        d.extend(header(&[segment("__DATA", 0x4000, 0x4000)])[32..].iter());
+        assert_eq!(Header::parse(&d).unwrap_err(), Error::Truncated);
     }
 
     #[test]
