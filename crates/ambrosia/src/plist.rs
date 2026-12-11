@@ -1,11 +1,12 @@
-//! Property lists in Apple's XML form: Ambrosia's configuration, each kext's
-//! Info.plist, and the kernel collection's prelink info.
+//! Property lists in Apple's XML form: Ambrosia's configuration and each
+//! kext's Info.plist. The kernel collection's prelink info is not parsed;
+//! [`crate::boot`] adds to it as text.
 //!
 //! The parser takes what Apple's tools and the kernel's own serializer
 //! write: the XML declaration, a DOCTYPE, comments, the `plist` element or a
-//! bare value, the usual entities, and the kernel's `ID`/`IDREF` attributes,
-//! with which the prelink info shares a value between places (an element
-//! with `IDREF="n"` stands for the earlier one with `ID="n"`). Integers are
+//! bare value, the usual entities, and the `ID`/`IDREF` attributes with which
+//! the kernel's serializer shares a value between places (an element with
+//! `IDREF="n"` stands for the earlier one with `ID="n"`). Integers are
 //! decimal or `0x` hexadecimal, and may be negative.
 
 use alloc::string::{String, ToString};
