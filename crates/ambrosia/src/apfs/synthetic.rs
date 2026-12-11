@@ -14,6 +14,8 @@ const BS: usize = 4096;
 /// The container starts this many sectors into the disk.
 const FIRST_LBA: u64 = 8;
 const BLOCKS: usize = 24;
+/// The partition's length in sectors: the container's blocks, exactly.
+const SECTORS: u64 = (BLOCKS * BS / SECTOR) as u64;
 
 /// Blocks of the container.
 const DESC: usize = 1;
@@ -289,7 +291,7 @@ fn reseal(disk: &mut [u8], block: usize, change: impl FnOnce(&mut [u8])) {
 
 #[test]
 fn reads_container() {
-    let mut c = Container::open(Mem(image()), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(image()), FIRST_LBA, SECTORS).unwrap();
     assert_eq!(c.xid(), XID);
     assert_eq!(c.uuid().0, [0xc0; 16]);
     let v = &c.volumes()[0];
@@ -312,7 +314,7 @@ fn reads_container() {
 
 #[test]
 fn looks_up_paths() {
-    let mut c = Container::open(Mem(image()), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(image()), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     // The root directory's entries end in leaf A, so listing it walks on
     // into leaf B to see that.
@@ -348,7 +350,7 @@ fn looks_up_paths() {
 
 #[test]
 fn reads_file_with_holes() {
-    let mut c = Container::open(Mem(image()), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(image()), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     let file = vol.stat(FILE).unwrap();
     let want = file_data();
@@ -372,7 +374,7 @@ fn compressed_file_is_an_error() {
     let record = inode_of(FILE, 2, 0o100644, Some(FILE_SIZE));
     let flags = find(&disk, FS_LEAF_B, &record) + 68;
     reseal(&mut disk, FS_LEAF_B, |b| b[flags] |= 0x20);
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     let file = vol.stat(FILE).unwrap();
     assert!(file.is_compressed());
@@ -392,7 +394,7 @@ fn file_larger_than_memory_is_an_error() {
     reseal(&mut disk, FS_LEAF_B, |b| {
         b[size..size + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     });
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     let file = vol.stat(FILE).unwrap();
     assert_eq!(file.size, u64::MAX);
@@ -414,7 +416,7 @@ fn overlapping_extents_are_an_error() {
     reseal(&mut disk, FS_LEAF_B, |b| {
         b[logical..logical + 8].fill(0);
     });
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     let file = vol.stat(FILE).unwrap();
     assert!(matches!(
@@ -439,7 +441,7 @@ fn find(disk: &[u8], block: usize, bytes: &[u8]) -> usize {
 fn corrupt_node_is_an_error() {
     let mut disk = image();
     disk[FIRST_LBA as usize * SECTOR + FS_LEAF_B * BS + 300] ^= 1;
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     assert!(matches!(
         vol.stat(FILE),
@@ -454,7 +456,7 @@ fn tree_larger_than_it_says_is_an_error() {
     reseal(&mut disk, FS_ROOT, |b| {
         b[BS - 8..].copy_from_slice(&1u64.to_le_bytes());
     });
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     assert!(matches!(
         vol.root(),
@@ -469,7 +471,7 @@ fn tree_with_more_nodes_than_blocks_is_an_error() {
         reseal(&mut disk, FS_ROOT, |b| {
             b[BS - 8..].copy_from_slice(&nodes.to_le_bytes());
         });
-        let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+        let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
         c.volume(0).map(|_| ())
     };
     assert!(set_nodes(BLOCKS as u64).is_ok());
@@ -488,7 +490,7 @@ fn child_pointing_at_root_is_an_error() {
     reseal(&mut disk, FS_ROOT, |b| {
         b[at..at + 8].copy_from_slice(&ROOT_OID.to_le_bytes());
     });
-    let mut c = Container::open(Mem(disk), FIRST_LBA).unwrap();
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
     let mut vol = c.volume(0).unwrap();
     assert!(matches!(
         vol.stat(FILE),
@@ -501,15 +503,48 @@ fn no_valid_checkpoint_is_an_error() {
     let mut disk = image();
     disk[FIRST_LBA as usize * SECTOR + DESC * BS + 500] ^= 1;
     assert!(matches!(
-        Container::open(Mem(disk), FIRST_LBA),
+        Container::open(Mem(disk), FIRST_LBA, SECTORS),
         Err(Error::NoCheckpoint)
     ));
 }
 
 #[test]
+fn block_count_past_the_partition_is_an_error() {
+    let blocks = BLOCKS as u64;
+    // A sector short, the partition holds a block fewer than block 0's
+    // superblock gives.
+    assert!(matches!(
+        Container::open(Mem(image()), FIRST_LBA, SECTORS - 1),
+        Err(Error::TooManyBlocks { blocks: b, partition: p }) if b == blocks && p == blocks - 1
+    ));
+    // The latest checkpoint's superblock is checked too.
+    let mut disk = image();
+    reseal(&mut disk, DESC, |b| {
+        b[40..48].copy_from_slice(&(blocks + 1).to_le_bytes());
+    });
+    assert!(matches!(
+        Container::open(Mem(disk), FIRST_LBA, SECTORS),
+        Err(Error::TooManyBlocks { blocks: b, partition: p }) if b == blocks + 1 && p == blocks
+    ));
+    // A partition smaller than a block has no block 0 to read.
+    assert!(matches!(
+        Container::open(Mem(image()), FIRST_LBA, 7),
+        Err(Error::OutOfRange { block: 0 })
+    ));
+}
+
+#[test]
+fn container_that_fills_its_partition_opens() {
+    let c = Container::open(Mem(image()), FIRST_LBA, SECTORS).unwrap();
+    assert_eq!(c.xid(), XID);
+    // Room to spare past the container is the partition's own.
+    assert!(Container::open(Mem(image()), FIRST_LBA, SECTORS + 100).is_ok());
+}
+
+#[test]
 fn not_apfs_is_an_error() {
     assert!(matches!(
-        Container::open(Mem(image()), 0),
+        Container::open(Mem(image()), 0, SECTORS),
         Err(Error::NotApfs)
     ));
 }

@@ -241,9 +241,10 @@ impl Tree {
             return Err(bad("entry sizes out of range"));
         }
         // Every node is a block of the container, so the tree has no more
-        // nodes than it has blocks. The count is each walk's budget of node
-        // reads, and a corrupt one would let a walk of a tree whose index
-        // nodes repeat children run on for up to 2^64 reads.
+        // nodes than it has blocks, which are no more than its partition
+        // holds. The count is each walk's budget of node reads, and a
+        // corrupt one would let a walk of a tree whose index nodes repeat
+        // children run on for up to 2^64 reads.
         let nodes = u64_at(info, 32);
         if nodes > disk.block_count {
             return Err(bad("more nodes than the container has blocks"));

@@ -28,10 +28,13 @@ pub(crate) struct Disk<D> {
     pub dev: D,
     /// The partition's first sector.
     first_lba: u64,
+    /// How many sectors the partition holds.
+    sectors: u64,
     /// The container's block size, in bytes.
     pub block_size: usize,
-    /// How many blocks the container has, which no read goes past. It is
-    /// `u64::MAX` until [`Disk::set_size`] gives it.
+    /// How many blocks the container has, which no read goes past. Until
+    /// [`Disk::set_block_count`] gives it from the superblock, it is as many
+    /// whole blocks as the partition holds.
     pub block_count: u64,
 }
 
@@ -56,23 +59,50 @@ pub(crate) enum Xid {
 }
 
 impl<D: BlockDevice> Disk<D> {
-    /// A container on `dev` from sector `first_lba` on. Its size is not
-    /// known until its superblock is read, so until [`Disk::set_size`] any
-    /// block can be read.
-    pub fn new(dev: D, first_lba: u64) -> Self {
-        Disk {
+    /// A container on `dev`, in the partition of `sectors` sectors from
+    /// sector `first_lba` on. Its size is not known until its superblock is
+    /// read, so until [`Disk::set_block_count`] any block of the partition
+    /// can be read.
+    pub fn new(dev: D, first_lba: u64, sectors: u64) -> Self {
+        let mut disk = Disk {
             dev,
             first_lba,
+            sectors,
             block_size: MIN_BLOCK,
-            block_count: u64::MAX,
-        }
+            block_count: 0,
+        };
+        disk.set_block_size(MIN_BLOCK);
+        disk
     }
 
-    /// Sets the container's block size and block count, from its
-    /// superblock.
-    pub fn set_size(&mut self, block_size: usize, block_count: u64) {
+    /// Sets the container's block size, from its superblock: a power of two
+    /// of at least [`MIN_BLOCK`] bytes. Until [`Disk::set_block_count`], the
+    /// block count is as many blocks of that size as the partition holds.
+    pub fn set_block_size(&mut self, block_size: usize) {
         self.block_size = block_size;
+        self.block_count = self.partition_blocks();
+    }
+
+    /// Sets the container's block count, from its superblock. A count of
+    /// more blocks than the partition holds is an error, so that no read
+    /// leaves the partition, whatever the superblock says.
+    pub fn set_block_count(&mut self, block_count: u64) -> Result<(), Error<D::Error>> {
+        let partition = self.partition_blocks();
+        if block_count > partition {
+            return Err(Error::TooManyBlocks {
+                blocks: block_count,
+                partition,
+            });
+        }
         self.block_count = block_count;
+        Ok(())
+    }
+
+    /// How many whole blocks the partition holds. A block is a whole number
+    /// of sectors, so this is the sector count over the sectors a block
+    /// takes, which can't overflow as the partition's length in bytes can.
+    fn partition_blocks(&self) -> u64 {
+        self.sectors / (self.block_size / SECTOR) as u64
     }
 
     /// Reads whole blocks from `block` on into `buf`.

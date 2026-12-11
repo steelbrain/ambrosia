@@ -12,7 +12,9 @@
 //! each gives an [`Error`] rather than wrong data. Every object read is
 //! checked against its Fletcher-64 checksum and against the type, object ID
 //! and transaction its reference implies, and every walk is bounded, so a
-//! corrupt disk gives an error rather than a hang.
+//! corrupt disk gives an error rather than a hang. No read leaves the
+//! container's partition: a superblock that gives the container more blocks
+//! than the partition holds is an error.
 
 mod btree;
 mod container;
@@ -76,6 +78,14 @@ pub enum Error<E> {
     BlockSize(u32),
     /// A superblock field is out of range.
     BadSuperblock(&'static str),
+    /// The superblock gives the container more blocks than its partition
+    /// holds.
+    TooManyBlocks {
+        /// The container's block count, as its superblock gives it.
+        blocks: u64,
+        /// How many whole blocks the partition holds.
+        partition: u64,
+    },
     /// The object in this block fails its Fletcher-64 checksum.
     Checksum {
         /// The object's block.
@@ -173,6 +183,11 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
             Error::NotApfs => f.write_str("APFS: no container superblock"),
             Error::BlockSize(size) => write!(f, "APFS: block size {size}"),
             Error::BadSuperblock(what) => write!(f, "APFS: bad superblock: {what}"),
+            Error::TooManyBlocks { blocks, partition } => write!(
+                f,
+                "APFS: bad superblock: block count {blocks:#x} is more than the \
+                 partition's {partition:#x} blocks"
+            ),
             Error::Checksum { block } => write!(f, "APFS: block {block:#x} fails its checksum"),
             Error::WrongObject {
                 block,
@@ -246,5 +261,17 @@ mod tests {
             0x32, 0x10,
         ]);
         assert_eq!(u.to_string(), "01234567-89AB-CDEF-FEDC-BA9876543210");
+    }
+
+    #[test]
+    fn too_many_blocks_text() {
+        let e = Error::<&str>::TooManyBlocks {
+            blocks: 0x19,
+            partition: 0x18,
+        };
+        assert_eq!(
+            e.to_string(),
+            "APFS: bad superblock: block count 0x19 is more than the partition's 0x18 blocks"
+        );
     }
 }

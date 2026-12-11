@@ -136,11 +136,13 @@ pub struct Container<D> {
 }
 
 impl<D: BlockDevice> Container<D> {
-    /// Opens the container that starts at sector `first_lba` of `dev`, and
-    /// reads every volume's superblock. A volume superblock that fails its
-    /// checks fails the open.
-    pub fn open(dev: D, first_lba: u64) -> Result<Self, Error<D::Error>> {
-        let mut disk = Disk::new(dev, first_lba);
+    /// Opens the container in the partition of `sectors` sectors from sector
+    /// `first_lba` of `dev` on, and reads every volume's superblock. A
+    /// volume superblock that fails its checks fails the open, as does a
+    /// superblock that gives the container more blocks than the partition
+    /// holds: no read leaves the partition.
+    pub fn open(dev: D, first_lba: u64, sectors: u64) -> Result<Self, Error<D::Error>> {
+        let mut disk = Disk::new(dev, first_lba, sectors);
 
         // Block 0's copy of the superblock gives the block size and where
         // the checkpoints are.
@@ -156,17 +158,17 @@ impl<D: BlockDevice> Container<D> {
         }
         if bs > MIN_BLOCK {
             sb.resize(bs, 0);
-            disk.set_size(bs, u64::MAX);
+            disk.set_block_size(bs);
             disk.read_blocks(0, &mut sb)?;
         }
         if !checksum_ok(&sb) {
             return Err(Error::Checksum { block: 0 });
         }
-        disk.set_size(bs, u64_at(&sb, 40));
+        disk.set_block_count(u64_at(&sb, 40))?;
 
         // Block 0's copy can be older than the latest checkpoint's.
         let xid = read_latest_superblock(&mut disk, &mut sb)?;
-        disk.set_size(bs, u64_at(&sb, 40));
+        disk.set_block_count(u64_at(&sb, 40))?;
 
         let incompat = u64_at(&sb, 64);
         if incompat & NX_VERSION2 == 0 {

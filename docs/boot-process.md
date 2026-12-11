@@ -131,7 +131,9 @@ opens each container at its latest valid checkpoint, reads the container's
 and each volume's object map, and walks the file-system B-trees. Every
 object it reads is checked against its Fletcher-64 checksum and against the
 type, object ID and transaction its reference implies, and every walk is
-bounded. Encrypted volumes, snapshots and compressed files are not
+bounded. No read leaves the container's partition, as the GPT entry gives
+it: a container superblock that gives more blocks than the partition holds
+stops the boot. Encrypted volumes, snapshots and compressed files are not
 supported and give an error. The boot objects need none of them: they sit
 in Preboot volumes, uncompressed.
 

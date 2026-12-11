@@ -19,6 +19,13 @@ release's image is published with the release.
   and `ambrosia-bundle` refuses it, so that a kext meant to start before
   user space doesn't start later with nothing said
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- An APFS container whose superblock gives more blocks than its GPT
+  partition holds stops the boot with
+  `APFS: bad superblock: block count <n> is more than the partition's <m> blocks`,
+  so no read leaves the partition. A partition entry from LBA 0 to the
+  last LBA stops the boot with
+  `the <kind> partition holds 2^64 sectors, more than a sector count holds`
+  ([docs/boot-process.md](docs/boot-process.md#reading-the-boot-objects)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

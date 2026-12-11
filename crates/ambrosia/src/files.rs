@@ -96,6 +96,9 @@ pub enum Error<E> {
     Apfs(apfs::Error<E>),
     /// The root disk has no partition of this kind, or more than one.
     Partition(&'static str),
+    /// The root disk's partition of this kind runs from LBA 0 to the last
+    /// LBA, 2^64 sectors, more than a sector count holds.
+    PartitionTooLarge(&'static str),
     /// The container has no volume of this role, or more than one.
     Volume(Role),
     /// The main container's System volume is in no volume group.
@@ -133,6 +136,10 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
             Error::Gpt(e) => write!(f, "{e}"),
             Error::Apfs(e) => write!(f, "{e}"),
             Error::Partition(kind) => write!(f, "the disk has no single {kind} partition"),
+            Error::PartitionTooLarge(kind) => write!(
+                f,
+                "the {kind} partition holds 2^64 sectors, more than a sector count holds"
+            ),
             Error::Volume(role) => write!(f, "the container has no single {role} volume"),
             Error::NoGroup => f.write_str("the System volume is in no volume group"),
             Error::BadActive => f.write_str("boot/active names no boot directory"),
@@ -158,17 +165,32 @@ impl<E> From<apfs::Error<E>> for Error<E> {
     }
 }
 
-/// The first sector of the table's one partition of type `kind`. `what`
-/// names the type for the error if there is none or more than one.
-fn partition<E>(table: &Gpt, kind: &str, what: &'static str) -> Result<u64, Error<E>> {
+/// The table's one partition of type `kind`: its first sector, and how many
+/// sectors it holds, which bounds the container in it. `what` names the type
+/// for the error if there is none or more than one.
+fn partition<E>(table: &Gpt, kind: &str, what: &'static str) -> Result<(u64, u64), Error<E>> {
     let mut found = table
         .partitions
         .iter()
         .filter(|p| p.type_guid.to_string() == kind);
-    match (found.next(), found.next()) {
-        (Some(p), None) => Ok(p.first_lba),
-        _ => Err(Error::Partition(what)),
-    }
+    let p = match (found.next(), found.next()) {
+        (Some(p), None) => p,
+        _ => return Err(Error::Partition(what)),
+    };
+    // The last sector is the partition's own, so it holds one more sector
+    // than the two differ by. The table's reader refuses an entry that ends
+    // before it starts.
+    let sectors = p
+        .last_lba
+        .checked_sub(p.first_lba)
+        .ok_or(Error::Gpt(gpt::Error::BadPartition {
+            index: p.index,
+            first: p.first_lba,
+            last: p.last_lba,
+        }))?
+        .checked_add(1)
+        .ok_or(Error::PartitionTooLarge(what))?;
+    Ok((p.first_lba, sectors))
 }
 
 /// The index of the container's one volume of this role.
@@ -250,10 +272,10 @@ pub fn read_all<D: BlockDevice>(
     log: &mut dyn FnMut(fmt::Arguments<'_>),
 ) -> Result<BootFiles, Error<D::Error>> {
     let table = Gpt::read(root).map_err(Error::Gpt)?;
-    let main_at = partition(&table, APFS_TYPE, "APFS")?;
-    let isc_at = partition(&table, ISC_TYPE, "iBoot system container")?;
+    let (main_at, main_sectors) = partition(&table, APFS_TYPE, "APFS")?;
+    let (isc_at, isc_sectors) = partition(&table, ISC_TYPE, "iBoot system container")?;
 
-    let mut main = Container::open(&mut *root, main_at)?;
+    let mut main = Container::open(&mut *root, main_at, main_sectors)?;
     let system = volume(&main, Role::System)?;
     let group = main.volumes()[system].group.ok_or(Error::NoGroup)?;
     let volume_group = group.to_string();
@@ -298,7 +320,7 @@ pub fn read_all<D: BlockDevice>(
 
     // The policy is named for its nonce's hash. Beside it is the one
     // recoveryOS boots with.
-    let mut isc = Container::open(&mut *root, isc_at)?;
+    let mut isc = Container::open(&mut *root, isc_at, isc_sectors)?;
     let mut isc_preboot = isc.volume(volume(&isc, Role::Preboot)?)?;
     let policies = format!("/{volume_group}/LocalPolicy");
     let listing = isc_preboot.lookup(&policies)?;
@@ -384,6 +406,60 @@ mod tests {
         assert!(!names_manifest(&name, b"another ticket"));
         assert!(!names_manifest(&name[..94], manifest));
         assert!(!names_manifest("", manifest));
+    }
+
+    /// A table of one partition, from `first` to `last`, of the type
+    /// [`KIND`] names.
+    fn table(first: u64, last: u64) -> Gpt {
+        Gpt {
+            disk_guid: gpt::Guid([0; 16]),
+            partitions: vec![gpt::Partition {
+                index: 0,
+                type_guid: gpt::Guid([0x7c; 16]),
+                unique_guid: gpt::Guid([1; 16]),
+                first_lba: first,
+                last_lba: last,
+                attributes: 0,
+                name: String::new(),
+            }],
+        }
+    }
+
+    /// The text of [`table`]'s partition type.
+    const KIND: &str = "7C7C7C7C-7C7C-7C7C-7C7C-7C7C7C7C7C7C";
+
+    #[test]
+    fn a_partition_holds_its_last_sector() {
+        assert!(matches!(
+            partition::<()>(&table(40, 47), KIND, "APFS"),
+            Ok((40, 8))
+        ));
+        assert!(matches!(
+            partition::<()>(&table(40, 40), KIND, "APFS"),
+            Ok((40, 1))
+        ));
+        assert!(matches!(
+            partition::<()>(&table(40, 47), APFS_TYPE, "APFS"),
+            Err(Error::Partition("APFS"))
+        ));
+    }
+
+    #[test]
+    fn rejects_a_backward_or_whole_range_partition() {
+        assert!(matches!(
+            partition::<()>(&table(48, 47), KIND, "APFS"),
+            Err(Error::Gpt(gpt::Error::BadPartition {
+                index: 0,
+                first: 48,
+                last: 47
+            }))
+        ));
+        let err = partition::<&str>(&table(0, u64::MAX), KIND, "APFS").unwrap_err();
+        assert!(matches!(err, Error::PartitionTooLarge("APFS")));
+        assert_eq!(
+            err.to_string(),
+            "the APFS partition holds 2^64 sectors, more than a sector count holds"
+        );
     }
 
     #[test]

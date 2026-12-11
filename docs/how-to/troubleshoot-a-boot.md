@@ -126,7 +126,8 @@ read, or a partition, volume or file isn't where Ambrosia looks for it.
 - `the container has no single System volume`, or another role: the APFS
   container has no such volume, or more than one.
 - `APFS: ...`: the APFS reader found something it can't read, such as a
-  block that fails its checksum, or an encrypted or compressed file.
+  block that fails its checksum, a container larger than its partition, or
+  an encrypted or compressed file.
 - `no NVRAM region: ...`: the guest's device tree template gives no NVRAM
   region on the aux disk.
 - `the aux disk failed to read NVRAM: ...`: the aux disk couldn't be read

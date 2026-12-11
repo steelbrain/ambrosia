@@ -276,7 +276,8 @@ fn guest_disk() {
 
     let (mut containers, mut volumes) = (Vec::new(), Vec::new());
     for p in &gpt.partitions {
-        let mut c = Container::open(disk(), p.first_lba).unwrap();
+        let sectors = p.last_lba - p.first_lba + 1;
+        let mut c = Container::open(disk(), p.first_lba, sectors).unwrap();
         println!(
             "container {} {}: block size {}, xid {:#x}",
             p.name,
@@ -320,7 +321,8 @@ fn guest_disk() {
         .find(|p| p.type_guid.to_string() == APFS_TYPE)
         .unwrap();
     let before = stats.get();
-    let mut c = Container::open(disk(), main.first_lba).unwrap();
+    let sectors = main.last_lba - main.first_lba + 1;
+    let mut c = Container::open(disk(), main.first_lba, sectors).unwrap();
     let after = stats.get();
     println!(
         "opened {} in {} disk requests of {} bytes",
