@@ -820,11 +820,11 @@ mod tests {
 
     /// A kext to place early, as the static linker lays one out, its
     /// segments 16 KiB apart: `__TEXT` with its header and load commands
-    /// and a 0x20-byte section after them; `__TEXT_EXEC` with `export` at 0x4000, an `adrp` to its
-    /// `__DATA_CONST` page and a `ret`; `__DATA_CONST` with a rebase to
-    /// 0x4000 and a bind to `_IOLog`, chained; `__DATA` with its
-    /// `kmod_info`; and `__LINKEDIT` with the chained fixups, the import and
-    /// the symbols.
+    /// and a 0x20-byte section after them; `__TEXT_EXEC` with `export` at
+    /// 0x4000, an `adrp` to its `__DATA_CONST` page and a `ret`;
+    /// `__DATA_CONST` with a rebase to 0x4000 and a bind to `_IOLog`,
+    /// chained; `__DATA` with its `kmod_info`; and `__LINKEDIT` with the
+    /// chained fixups, the import and the symbols.
     fn early_kext(export: &str) -> Vec<u8> {
         const LINKEDIT: usize = 0x10000;
         let mut d = vec![0u8; LINKEDIT + 0x100];
