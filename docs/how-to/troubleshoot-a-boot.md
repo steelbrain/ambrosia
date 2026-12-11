@@ -54,6 +54,9 @@ A configuration bundle adds lines of its own:
 - `patch for <identifier>: <n> replaced`, one for each patch;
 - `AuxKC: ...` lines for the kexts it placed
   ([placing the kexts](../boot-process.md#placing-the-kexts));
+- `redirect <symbol> -> <to> at <address>`, one for each redirect, where
+  `<address>` is the run-time address the jump goes to
+  ([redirects](../boot-process.md#redirects));
 - `vtable-disc: ...` and `display node ...`, when the configuration asks
   for them, and `graphics driver: <n> displays, but Graphics.DisplayNode
   names nodes for only <m>` when the device drives more displays than the
