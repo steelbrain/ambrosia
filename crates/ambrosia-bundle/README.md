@@ -90,6 +90,11 @@ as two kexts of the same name, are refused too.
   `Add`, enabled or not: by its own path, or by the path of a kext inside
   it.
 
+It warns of each key of `config.plist` the firmware doesn't read, by its
+key path, such as `Kernel.Add[0].Enable`. The firmware ignores such a key,
+so a misspelt one would otherwise go unnoticed. A warning doesn't stop the
+tool.
+
 The firmware makes the same checks as it boots, and stops the boot on a
 failure, with two exceptions: it doesn't check a kext's CPU type, and it
 ignores a kext that `config.plist` doesn't name. The tool refuses both: a

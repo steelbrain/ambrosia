@@ -75,6 +75,10 @@ release's image is published with the release.
   and `ambrosia-bundle` refuses it, where such a kext was read and then
   dropped with nothing said
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- `ambrosia-bundle` warns of each key of `config.plist` the firmware
+  doesn't read, such as a misspelt one, by its key path; the firmware still
+  ignores such keys
+  ([crates/ambrosia-bundle/README.md](crates/ambrosia-bundle/README.md)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

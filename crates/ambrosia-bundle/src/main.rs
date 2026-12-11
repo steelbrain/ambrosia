@@ -173,4 +173,10 @@ fn print_summary(path: &Path, s: &Summary) {
     for k in &s.kexts {
         println!("  kext {} at {}", k.id, k.path);
     }
+    for key in &s.unknown_keys {
+        eprintln!(
+            "ambrosia-bundle: warning: config.plist: {key} is not a key the firmware reads; \
+             it is ignored"
+        );
+    }
 }

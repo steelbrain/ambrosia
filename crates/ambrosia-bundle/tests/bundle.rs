@@ -222,7 +222,23 @@ fn the_firmware_reads_what_create_writes() {
     assert_eq!(summary.files, 4);
     assert_eq!(summary.kexts[0].id, "org.example.test.a");
     assert_eq!(summary.driver.as_deref(), Some("Drivers/d.elf"));
+    assert!(summary.unknown_keys.is_empty());
     assert_eq!(check(&archive).unwrap(), summary);
+}
+
+/// A key the firmware doesn't read is no error, but the summary names it,
+/// so the tool can warn of it.
+#[test]
+fn names_the_keys_the_firmware_ignores() {
+    let dir = Dir::new("unknown-keys");
+    let i = inputs(&dir);
+    fs::write(
+        &i.config,
+        config_with("<key>Drivers</key><string>x</string>"),
+    )
+    .unwrap();
+    let (_, summary) = create(&i).unwrap();
+    assert_eq!(summary.unknown_keys, ["Graphics.Drivers"]);
 }
 
 #[test]

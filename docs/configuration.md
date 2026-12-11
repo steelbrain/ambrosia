@@ -54,8 +54,10 @@ whose `config.plist` starts the example graphics driver module
 An XML property list whose top level is a dictionary. Binary property lists
 are not read. Every top-level key is optional. Within an entry of
 `Kernel` > `Add`, `Patch` or `Redirect`, the keys marked required below
-must be there. Keys not listed here are ignored.
-Integers may be decimal or `0x` hexadecimal, and `<data>` is base64.
+must be there. Keys not listed here are ignored; `ambrosia-bundle`
+warns of each one, by its key path, since a misspelt key is otherwise
+ignored with nothing said. Integers may be decimal or `0x` hexadecimal,
+and `<data>` is base64.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>

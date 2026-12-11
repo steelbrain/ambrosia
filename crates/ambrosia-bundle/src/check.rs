@@ -34,6 +34,9 @@ pub struct Summary {
     pub patches: usize,
     /// The graphics driver module the firmware starts, if any: its path.
     pub driver: Option<String>,
+    /// The keys of config.plist the firmware doesn't read and ignores, as
+    /// key paths such as `Kernel.Add[0].Enable`.
+    pub unknown_keys: Vec<String>,
 }
 
 /// A kext the firmware places.
@@ -116,6 +119,7 @@ pub fn check(archive: &[u8]) -> Result<Summary, Error> {
             .collect(),
         patches: config.patches.len(),
         driver: config.driver.map(|d| d.path),
+        unknown_keys: config::unknown_keys(&root),
     })
 }
 

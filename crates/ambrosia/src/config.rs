@@ -459,6 +459,61 @@ impl<'a> Config<'a> {
     }
 }
 
+/// The keys [`Config::read`] reads, by where they are: the top level,
+/// `Kernel`, an entry of `Kernel` > `Add`, `Patch` and `Redirect`, and
+/// `Graphics`. `Early`, which it refuses, counts as read.
+const TOP_KEYS: &[&str] = &["BootArgs", "Kernel", "Graphics"];
+const KERNEL_KEYS: &[&str] = &["Add", "Patch", "Redirect", "ExportVtableDiscriminators"];
+const ADD_KEYS: &[&str] = &["BundlePath", "Enabled", "Early"];
+const PATCH_KEYS: &[&str] = &[
+    "Identifier",
+    "Find",
+    "Replace",
+    "Count",
+    "Expect",
+    "Enabled",
+];
+const REDIRECT_KEYS: &[&str] = &["Identifier", "Symbol", "To", "Enabled"];
+const GRAPHICS_KEYS: &[&str] = &["Driver", "DisplayNode"];
+
+/// The keys of `config.plist`, whose top level is `root`, that Ambrosia
+/// doesn't read, as key paths such as `Kernel.Add[0].Enable`. The firmware
+/// ignores them; `ambrosia-bundle` warns of them, since a misspelt key is
+/// otherwise ignored with nothing said.
+pub fn unknown_keys(root: &Value) -> Vec<String> {
+    fn unknown(v: &Value, at: &str, known: &[&str], out: &mut Vec<String>) {
+        if let Value::Dict(d) = v {
+            for (k, _) in d {
+                if !known.contains(&k.as_str()) {
+                    out.push(format!("{at}{k}"));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    unknown(root, "", TOP_KEYS, &mut out);
+    if let Some(kernel) = root.get("Kernel") {
+        unknown(kernel, "Kernel.", KERNEL_KEYS, &mut out);
+        for (name, known) in [
+            ("Add", ADD_KEYS),
+            ("Patch", PATCH_KEYS),
+            ("Redirect", REDIRECT_KEYS),
+        ] {
+            let entries = kernel
+                .get(name)
+                .and_then(Value::as_array)
+                .unwrap_or_default();
+            for (i, e) in entries.iter().enumerate() {
+                unknown(e, &format!("Kernel.{name}[{i}]."), known, &mut out);
+            }
+        }
+    }
+    if let Some(graphics) = root.get("Graphics") {
+        unknown(graphics, "Graphics.", GRAPHICS_KEYS, &mut out);
+    }
+    out
+}
+
 /// The kext whose bundle directory is `path` in `bundle`.
 fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
     let info_path = format!("{path}/Contents/Info.plist");
@@ -602,6 +657,54 @@ mod tests {
             e.to_string(),
             "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is org.example.T"
         );
+    }
+
+    #[test]
+    fn finds_the_keys_it_doesnt_read() {
+        let root = plist::parse(
+            br#"<dict><key>BootArg</key><string>-v</string>
+            <key>Kernel</key><dict>
+              <key>Add</key><array><dict><key>BundlePath</key><string>K</string>
+                <key>Enable</key><false/></dict></array>
+              <key>Patch</key><array><dict><key>Identifier</key><string>x</string>
+                <key>Expected</key><integer>1</integer></dict></array>
+              <key>Redirect</key><array><dict><key>Symbol</key><string>_f</string>
+                <key>Target</key><string>_g</string></dict></array>
+              <key>Quirks</key><dict/>
+            </dict>
+            <key>Graphics</key><dict><key>Drivers</key><string>d.elf</string></dict>
+            </dict>"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unknown_keys(&root),
+            [
+                "BootArg",
+                "Kernel.Quirks",
+                "Kernel.Add[0].Enable",
+                "Kernel.Patch[0].Expected",
+                "Kernel.Redirect[0].Target",
+                "Graphics.Drivers",
+            ]
+        );
+        // Every key Config::read reads is known.
+        let all = br#"<dict><key>BootArgs</key><string>-v</string>
+            <key>Kernel</key><dict>
+              <key>Add</key><array><dict><key>BundlePath</key><string>K</string>
+                <key>Enabled</key><false/><key>Early</key><false/></dict></array>
+              <key>Patch</key><array><dict><key>Identifier</key><string>x</string>
+                <key>Find</key><data>AQ==</data><key>Replace</key><data>Ag==</data>
+                <key>Count</key><integer>1</integer><key>Expect</key><integer>1</integer>
+                <key>Enabled</key><true/></dict></array>
+              <key>Redirect</key><array><dict><key>Identifier</key><string>x</string>
+                <key>Symbol</key><string>_f</string><key>To</key><string>_g</string>
+                <key>Enabled</key><true/></dict></array>
+              <key>ExportVtableDiscriminators</key><array/>
+            </dict>
+            <key>Graphics</key><dict><key>Driver</key><string>d.elf</string>
+              <key>DisplayNode</key><string>display0</string></dict>
+            </dict>"#;
+        assert!(unknown_keys(&plist::parse(all).unwrap()).is_empty());
     }
 
     #[test]
