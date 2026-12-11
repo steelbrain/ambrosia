@@ -20,17 +20,17 @@
 //! collection's `_BootKCID` is set to the loaded Boot KC's `LC_UUID`
 //! (`validateKCFileSetUUID`), and its `_PrelinkKCID` to the collection's own.
 //!
-//! Unlike a Boot-KC placement, a kext's pointers are **not** pre-signed. The
-//! AuxKC is started by the kernel's deferred in-memory-AuxKC loader, which walks
-//! the collection's own chained-fixups table and rebases and signs every pointer
-//! there itself (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`: `basePointers[cacheLevel] +
-//! target`, then a PAC sign for an `isAuth` slot). So Ambrosia emits one real
-//! chained-fixups table covering every kext — each kext's rebases and binds as a
-//! zero-based kernel-cache rebase word, `cacheLevel` 3 (this Auxiliary KC) for a
-//! pointer into itself and `cacheLevel` 0 (the Boot KC) for a bind to a kernel
-//! symbol — and leaves the slots as raw chain words for the kernel to sign.
-//! A slot signed here would have the loader authenticate a pointer it did not
-//! sign, which traps (FEAT_FPAC) when the kext starts.
+//! A kext's pointers are **not** pre-signed. The AuxKC is started by the
+//! kernel's deferred in-memory-AuxKC loader, which walks the collection's own
+//! chained-fixups table and rebases and signs every pointer there itself
+//! (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`: `basePointers[cacheLevel] + target`,
+//! then a PAC sign for an `isAuth` slot). So Ambrosia emits one real
+//! chained-fixups table covering every kext — each kext's rebases and binds as
+//! a zero-based kernel-cache rebase word, `cacheLevel` 3 (this Auxiliary KC)
+//! for a pointer into itself and `cacheLevel` 0 (the Boot KC) for a bind to a
+//! kernel symbol — and leaves the slots as raw chain words for the kernel to
+//! sign. A slot signed here would have the loader authenticate a pointer it did
+//! not sign, which traps (FEAT_FPAC) when the kext starts.
 
 use crate::boot::{Error, KextError, insert_prelink, prelink_dict};
 use crate::kext::{self};
