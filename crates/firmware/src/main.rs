@@ -17,9 +17,10 @@ mod mmu;
 mod screen;
 
 use ambrosia::boot::{self, Memory};
-use ambrosia::bundle::{self, Bundle};
+use ambrosia::bundle::Bundle;
 use ambrosia::config::Config;
 use ambrosia::files;
+use ambrosia::ram::{self, Plan};
 use ambrosia::restore;
 use ambrosia::tree::Machine;
 use core::arch::{asm, global_asm};
@@ -34,20 +35,12 @@ unsafe extern "C" {
     fn enter_kernel(entry: u64, boot_args: u64) -> !;
 }
 
-/// Where the configuration bundle is, if one is given: QEMU's generic loader
-/// puts it there (`-device loader,file=<bundle>,addr=0x120000000,force-raw=on`).
-/// It is 512 MiB into RAM, above what the boot lays out, and may run up to
-/// the heap at 1 GiB.
-const BUNDLE_AT: u64 = mmu::RAM_BASE + (512 << 20);
-// That space is the most the bundle's reader takes, `bundle::MAX_LEN`.
-const _: () = assert!(BUNDLE_AT + bundle::MAX_LEN as u64 == mmu::RAM_BASE + (1 << 30));
-
-/// Where the restore ramdisk is, when the bundle is a restore bundle: its own
-/// loader object, 2 GiB into RAM, above the heap
-/// (`-device loader,file=<ramdisk>,addr=0x180000000,force-raw=on`). A restore
-/// boot runs on the 8 GiB guest that puts the heap's top here, so the ramdisk
-/// sits just above the heap and below the rest of RAM the kernel reclaims.
-const RAMDISK_AT: u64 = mmu::RAM_BASE + (2 << 30);
+// QEMU's generic loader puts a bundle at 0x120000000
+// (`-device loader,file=<bundle>,addr=0x120000000,force-raw=on`) and a restore
+// ramdisk at 0x180000000 (`-device loader,file=<ramdisk>,addr=0x180000000,
+// force-raw=on`), where the plan in `ambrosia::ram` looks for them.
+const _: () = assert!(mmu::RAM_BASE + ram::BUNDLE_OFFSET == 0x1_2000_0000);
+const _: () = assert!(mmu::RAM_BASE + ram::RAMDISK_OFFSET == 0x1_8000_0000);
 
 #[global_allocator]
 static HEAP: heap::Bump = heap::Bump::new();
@@ -122,20 +115,13 @@ mod cfg {
     }
 }
 
-/// Guest RAM, as the boot writes it: identity mapped, less the stretch the
-/// firmware itself still uses.
-struct Ram {
-    start: u64,
-    end: u64,
-    /// `[start, end)` of RAM the boot may not write: the bundle, which the
-    /// configuration borrows from, and the heap.
-    kept: (u64, u64),
-}
+/// Guest RAM, as the boot writes it: identity mapped, less what the plan
+/// keeps for the firmware itself.
+struct Ram(Plan);
 
 impl Memory for Ram {
     fn bytes(&mut self, pa: u64, len: usize) -> Option<&mut [u8]> {
-        let end = pa.checked_add(len as u64)?;
-        if pa < self.start || end > self.end || (pa < self.kept.1 && end > self.kept.0) {
+        if !self.0.writable(pa, len as u64) {
             return None;
         }
         // SAFETY: RAM the firmware owns until the kernel runs, outside the
@@ -155,8 +141,8 @@ fn timer() -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn main() -> ! {
     log!("Ambrosia {}", env!("CARGO_PKG_VERSION"));
-    let ram_base = mmu::RAM_BASE;
-    let ram_end = ram_base + cfg::ram_size();
+    let plan = Plan::new(mmu::RAM_BASE, cfg::ram_size());
+    let (ram_base, ram_end) = plan.ram;
     log!(
         "{} CPUs, RAM {:#x}-{:#x}, ECID {:#x}",
         cfg::nr_cpus(),
@@ -166,24 +152,22 @@ extern "C" fn main() -> ! {
     );
     mmu::enable(ram_end);
 
-    // The heap is a GiB from RAM's second GiB on: the kernel's static memory
-    // fits below it, and the carveouts at the top of RAM above it. A guest
-    // with less than the firmware needs would wrap `ram_end - 64 MiB`, so it
-    // saturates; `HEAP.init` then gets an empty range and every allocation
-    // fails, which halts the boot rather than corrupting memory.
-    let heap_start = ram_base + (1 << 30);
-    let heap_end = (heap_start + (1 << 30)).min(ram_end.saturating_sub(64 << 20));
+    // The heap: the kernel's static memory fits below it, and the carveouts
+    // at the top of RAM above it. On a guest with less RAM than the firmware
+    // needs it is empty, and every allocation fails, which halts the boot
+    // rather than corrupting memory.
     // SAFETY: called once, here, before the first allocation.
-    unsafe { HEAP.init(heap_start as usize, heap_end as usize) };
+    unsafe { HEAP.init(plan.heap.0 as usize, plan.heap.1 as usize) };
 
-    // The bundle's stretch of RAM, from BUNDLE_AT to the heap, cut short if
-    // RAM ends first. Nothing writes it while the configuration borrows from
-    // it: the heap is above it, and `Ram` refuses the boot any range in it.
-    let bundle_len = heap_start.min(ram_end).saturating_sub(BUNDLE_AT);
+    // The bundle's stretch of RAM, up to the heap. Nothing writes it while
+    // the configuration borrows from it: the heap is above it, and `Ram`
+    // refuses the boot any range in it.
+    let (bundle_at, bundle_end) = plan.bundle;
     // SAFETY: mapped RAM, as above, which nothing changes while the slice
     // lives.
-    let bundle_mem =
-        unsafe { core::slice::from_raw_parts(BUNDLE_AT as *const u8, bundle_len as usize) };
+    let bundle_mem = unsafe {
+        core::slice::from_raw_parts(bundle_at as *const u8, (bundle_end - bundle_at) as usize)
+    };
     let bundle = match Bundle::find(bundle_mem) {
         None => None,
         Some(Ok(b)) => Some(b),
@@ -199,7 +183,7 @@ extern "C" fn main() -> ! {
     // Apple's restored writes the guest's LocalPolicies. It carries no
     // configuration, so this diverges before the configuration path below.
     if let Some(bundle) = bundle.as_ref().filter(|b| restore::present(b)) {
-        restore_boot(bundle, ram_base, ram_end, heap_start, heap_end);
+        restore_boot(bundle, plan);
     }
 
     let config = match bundle.as_ref().map(|b| (Config::read(b), b.len)) {
@@ -272,11 +256,7 @@ extern "C" fn main() -> ! {
         }
     };
     let seed = boot::seed(m.rnd, timer());
-    let mut ram = Ram {
-        start: ram_base,
-        end: ram_end,
-        kept: (BUNDLE_AT, heap_end.max(heap_start)),
-    };
+    let mut ram = Ram(plan);
 
     // The kernel and every process run on these keys. The firmware uses no
     // pointer authentication itself, so changing the keys under it is
@@ -287,7 +267,7 @@ extern "C" fn main() -> ! {
         &found.files(),
         &config,
         &mut ram,
-        BUNDLE_AT,
+        plan.limit(),
         &seed,
         &mut |a| log!("{a}"),
     ) {
@@ -311,23 +291,16 @@ extern "C" fn main() -> ! {
 /// Boots the installer's restore OS from a restore bundle. Ambrosia places the
 /// restore objects as iBEC would and enters the restore kernel; it reads no
 /// disk, applies no configuration, and never returns.
-fn restore_boot(
-    bundle: &Bundle<'_>,
-    ram_base: u64,
-    ram_end: u64,
-    heap_start: u64,
-    heap_end: u64,
-) -> ! {
-    // The ramdisk's loader object, from RAMDISK_AT to the end of RAM. Its IM4P
-    // header bounds the payload, so the slice need only cover it.
+fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
+    let (ram_base, ram_end) = plan.ram;
+    // The ramdisk's loader object, up to the end of RAM. Its IM4P header
+    // bounds the payload, so the slice need only cover it.
+    let (ramdisk_at, ramdisk_end) = plan.ramdisk;
     // SAFETY: mapped RAM above the heap, which nothing changes while the slice
     // lives; prepare_restore reads it and writes the payload below the bundle,
     // and the boot asks for each range while it holds no other slice of it.
     let ramdisk = unsafe {
-        core::slice::from_raw_parts(
-            RAMDISK_AT as *const u8,
-            ram_end.saturating_sub(RAMDISK_AT) as usize,
-        )
+        core::slice::from_raw_parts(ramdisk_at as *const u8, (ramdisk_end - ramdisk_at) as usize)
     };
     let input = match restore::Input::from(bundle, ramdisk) {
         Ok(i) => i,
@@ -367,24 +340,27 @@ fn restore_boot(
     };
 
     let seed = boot::seed(m.rnd, timer());
-    let mut ram = Ram {
-        start: ram_base,
-        end: ram_end,
-        kept: (BUNDLE_AT, heap_end.max(heap_start)),
-    };
+    let mut ram = Ram(plan);
 
     // The kernel and every process run on these keys. The firmware uses no
     // pointer authentication itself, so changing the keys under it is harmless.
     keys::set(&boot::pac_keys(&seed));
     let mut logger = |a: core::fmt::Arguments<'_>| log!("{a}");
-    let handoff =
-        match boot::prepare_restore(&m, &input, &nvram, &mut ram, BUNDLE_AT, &seed, &mut logger) {
-            Ok(h) => h,
-            Err(e) => {
-                log!("restore boot failed: {e}");
-                halt()
-            }
-        };
+    let handoff = match boot::prepare_restore(
+        &m,
+        &input,
+        &nvram,
+        &mut ram,
+        plan.limit(),
+        &seed,
+        &mut logger,
+    ) {
+        Ok(h) => h,
+        Err(e) => {
+            log!("restore boot failed: {e}");
+            halt()
+        }
+    };
 
     for (start, len) in handoff.written {
         mmu::clean(start, len);

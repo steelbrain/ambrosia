@@ -18,6 +18,9 @@ disk.
   device tree, manifests and boot arguments in RAM, applies the PAC pass
   and the configuration's patches, and gives the kernel's entry. Also
   derives the boot's seed and the PAC keys.
+- `ram`: how the firmware uses guest RAM until the kernel runs: where the
+  bundle, the heap and a restore ramdisk are, and which RAM the boot may
+  write.
 - `auxkc`: builds the Auxiliary kernel collection that holds the
   configuration's kexts.
 - `place`: places one kext in that collection: copies its segments,

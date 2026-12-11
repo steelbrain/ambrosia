@@ -33,6 +33,7 @@ pub mod nvram;
 pub mod pac;
 pub mod place;
 pub mod plist;
+pub mod ram;
 pub mod restore;
 pub mod sha384;
 pub mod tree;

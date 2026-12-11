@@ -65,6 +65,9 @@ The heap is a bump allocator over RAM's second GiB, from RAM's start plus
 never frees, except to shrink or grow its most recent allocation. Every
 file read from the disks lives there. The kernel's static memory fits
 below it, and the carveouts at the top of RAM above it.
+[`ram.rs`](../crates/ambrosia/src/ram.rs) holds this plan of RAM: where
+the bundle, the heap and a restore ramdisk are, and so which RAM the boot
+may write.
 
 ## The configuration
 
