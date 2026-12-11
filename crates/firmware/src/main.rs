@@ -308,12 +308,13 @@ extern "C" fn main() -> ! {
 /// Boots the installer's restore OS from a restore bundle. Ambrosia places the
 /// restore objects as iBEC would and enters the restore kernel; it reads no
 /// disk, applies no configuration, and never returns.
-fn restore_boot(bundle: &Bundle<'_>, plan: Plan, m: &Machine) -> ! {
+fn restore_boot(bundle: &Bundle<'_>, mut plan: Plan, m: &Machine) -> ! {
     // The ramdisk's loader object, up to the end of RAM. Its IM4P header
     // bounds the payload, so the slice need only cover it.
     let (ramdisk_at, ramdisk_end) = plan.ramdisk;
-    // SAFETY: mapped RAM above the heap, which nothing changes while the slice
-    // lives; prepare_restore reads it and writes the payload below the bundle,
+    // SAFETY: mapped RAM above the heap. Nothing changes the IM4P's bytes,
+    // which are all the boot reads of it, while the slice lives: the plan
+    // keeps them from the boot's writes once the IM4P gives their length,
     // and the boot asks for each range while it holds no other slice of it.
     let ramdisk = unsafe {
         core::slice::from_raw_parts(ramdisk_at as *const u8, (ramdisk_end - ramdisk_at) as usize)
@@ -325,6 +326,9 @@ fn restore_boot(bundle: &Bundle<'_>, plan: Plan, m: &Machine) -> ! {
             halt()
         }
     };
+    // The boot unpacks the ramdisk after it writes the carveouts at the top
+    // of RAM, which on a small guest would land on its IM4P.
+    plan.keep_ramdisk(input.ramdisk_len as u64);
 
     // The guest's NVRAM, from the aux disk, which the restore device tree
     // locates. The restore kernel needs it, and it is the one disk a restore

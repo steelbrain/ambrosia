@@ -1463,6 +1463,7 @@ mod tests {
             device_tree: empty,
             trust_cache: empty,
             ramdisk: empty,
+            ramdisk_len: 0,
             apticket: &[],
             policy: &[],
             nonce: &[],

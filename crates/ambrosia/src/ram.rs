@@ -42,6 +42,9 @@ pub struct Plan {
     /// Where a restore ramdisk's loader object can be: from where the loader
     /// puts it to RAM's end. The object's IM4P bounds the bytes that matter.
     pub ramdisk: (u64, u64),
+    /// The ramdisk's loader object, which the boot may not write while it
+    /// unpacks from it, once [`keep_ramdisk`](Self::keep_ramdisk) gives it.
+    kept_ramdisk: (u64, u64),
 }
 
 impl Plan {
@@ -61,7 +64,17 @@ impl Plan {
             bundle: range(bundle_at, heap_at.min(end)),
             heap: range(heap_at, heap_end),
             ramdisk: range(ram_base.saturating_add(RAMDISK_OFFSET), end),
+            kept_ramdisk: (0, 0),
         }
+    }
+
+    /// Keeps the first `len` bytes of [`ramdisk`](Self::ramdisk), the restore
+    /// ramdisk's loader object, from the boot's writes. The restore boot
+    /// unpacks the ramdisk from there after it writes the carveouts at the
+    /// top of RAM, which on a small guest would land on it.
+    pub fn keep_ramdisk(&mut self, len: u64) {
+        let (at, end) = self.ramdisk;
+        self.kept_ramdisk = (at, at.saturating_add(len).min(end));
     }
 
     /// Where the kernel's static memory must end: at the bundle, which the
@@ -72,7 +85,7 @@ impl Plan {
     }
 
     /// Whether the boot may write `[pa, pa + len)`: RAM outside the bundle's
-    /// room and the heap.
+    /// room, the heap and a kept ramdisk.
     pub fn writable(&self, pa: u64, len: u64) -> bool {
         let Some(end) = pa.checked_add(len) else {
             return false;
@@ -81,6 +94,7 @@ impl Plan {
         pa >= self.ram.0
             && end <= self.ram.1
             && !overlaps((self.bundle.0, self.heap.1.max(self.bundle.1)))
+            && !overlaps(self.kept_ramdisk)
     }
 }
 
@@ -119,6 +133,32 @@ mod tests {
         assert!(!p.writable(end - 0x1000, 0x1001));
         assert!(!p.writable(BASE - 1, 1));
         assert!(!p.writable(u64::MAX, 2));
+    }
+
+    /// A kept ramdisk's loader object is not RAM the boot may write: on a
+    /// guest whose RAM ends just past it, the carveouts at the top of RAM
+    /// would land on it. RAM past the object is still the boot's.
+    #[test]
+    fn a_kept_ramdisk_is_not_writable() {
+        // The carveouts take about 5 MiB at the top of RAM.
+        let top = |p: &Plan| (p.ram.1 - 5 * MIB, 5 * MIB);
+        let mut p = Plan::new(BASE, 2 * GIB + 100 * MIB);
+        let (at, len) = top(&p);
+        assert!(p.writable(at, len));
+        p.keep_ramdisk(100 * MIB);
+        assert!(!p.writable(at, len));
+        assert!(!p.writable(BASE + 2 * GIB, 1));
+
+        let mut p = Plan::new(BASE, 2 * GIB + 200 * MIB);
+        p.keep_ramdisk(100 * MIB);
+        let (at, len) = top(&p);
+        assert!(p.writable(at, len));
+        assert!(p.writable(BASE + 2 * GIB + 100 * MIB, 0x1000));
+        assert!(!p.writable(BASE + 2 * GIB + 100 * MIB - 1, 2));
+        // A length past RAM's end keeps up to RAM's end.
+        p.keep_ramdisk(u64::MAX);
+        assert!(!p.writable(at, len));
+        assert!(p.writable(BASE, 0x1000));
     }
 
     /// On a guest of less than 2 GiB and 64 MiB, the heap stops 64 MiB

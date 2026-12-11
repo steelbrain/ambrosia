@@ -583,6 +583,13 @@ and the device-tree trimming are the same. What differs:
   ramdisk follows the boot arguments, below `topOfKernelData`, so the kernel
   keeps it. The device tree names it `RAMDisk` in `/chosen/memory-map`, and
   the boot arguments mount it with `rd=md0`.
+- The ramdisk's loader object, from 0x180000000 for as many bytes as its
+  IM4P takes, is RAM the boot doesn't write: Ambrosia unpacks the ramdisk
+  from it after it writes the carveouts at the top of RAM. A guest whose
+  carveouts would land on it stops with
+  `RAM the boot may write doesn't hold <what> where the layout puts it`,
+  where `<what>` is the first carveout that would: the manifests, the
+  panic log or the framebuffer carveout.
 - The device tree keeps the `avp-ctrr` node a restore kernel reaches its OS
   with, and leaves out the sealed-system-volume fields a ramdisk boot has
   none of.

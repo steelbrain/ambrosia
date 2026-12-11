@@ -187,8 +187,9 @@ read but couldn't be laid out:
   another multiple of 32 MiB.
 - `RAM the boot may write doesn't hold <what> where the layout puts it`:
   the layout puts `<what>`, such as the device tree or the ramdisk, where
-  RAM ends or where the firmware keeps the bundle and its heap. Give the
-  guest more memory.
+  RAM ends or where the firmware keeps the bundle and its heap, or, in a
+  restore boot, where the ramdisk's loader object is. Give the guest more
+  memory.
 - `the Auxiliary KC's prelink info has no room for the kexts' entries`:
   the room Ambrosia reserved in the Auxiliary KC for the kexts' prelink
   entries, from their Info.plists' sizes, is too small for them. The

@@ -17,6 +17,7 @@
 //! when the bundle holds [`KERNELCACHE`].
 
 use crate::bundle::Bundle;
+use crate::der;
 use crate::img4::{self, Payload};
 
 /// The restore kernelcache, an IM4P (`krnl`, lzfse): the image the installed
@@ -99,6 +100,10 @@ pub struct Input<'a> {
     /// The ramdisk's payload (`rdsk`), the raw APFS container mounted as
     /// `md0`.
     pub ramdisk: Payload<'a>,
+    /// How many bytes of the ramdisk's loader object its IM4P takes, from
+    /// the object's start: the RAM the boot unpacks the ramdisk from, which
+    /// it must not write before then.
+    pub ramdisk_len: usize,
     /// The restore AP ticket, the DER of an IM4M.
     pub apticket: &'a [u8],
     /// The restore LocalPolicy, an IMG4.
@@ -123,6 +128,10 @@ impl<'a> Input<'a> {
         let kernelcache = image(KERNELCACHE)?;
         let device_tree = image(DEVICE_TREE)?;
         let trust_cache = image(TRUST_CACHE)?;
+        let ramdisk_len = der::parse(ramdisk)
+            .map_err(|why| Error::Payload(RAMDISK, why.into()))?
+            .raw
+            .len();
         let ramdisk = img4::parse_im4p(ramdisk).map_err(|why| Error::Payload(RAMDISK, why))?;
         let apticket = member(APTICKET)?;
         let policy = member(POLICY)?;
@@ -137,6 +146,7 @@ impl<'a> Input<'a> {
             device_tree,
             trust_cache,
             ramdisk,
+            ramdisk_len,
             apticket,
             policy,
             nonce,
@@ -149,7 +159,6 @@ impl<'a> Input<'a> {
 mod tests {
     use super::*;
     use crate::bundle::tests::archive;
-    use crate::der;
     use alloc::vec::Vec;
 
     /// A DER element: `tag`, its length, then `contents`.
@@ -208,7 +217,12 @@ mod tests {
     fn input_gathers_members() {
         let (archive, ramdisk) = good();
         let bundle = Bundle::parse(&archive).unwrap();
-        let input = Input::from(&bundle, &ramdisk).unwrap();
+        // The firmware gives the ramdisk's loader object up to RAM's end, so
+        // more bytes follow the IM4P.
+        let mut loaded = ramdisk.clone();
+        loaded.extend([0xaa; 100]);
+        let input = Input::from(&bundle, &loaded).unwrap();
+        assert_eq!(input.ramdisk_len, ramdisk.len());
         assert_eq!(&input.kernelcache.kind, b"krnl");
         assert_eq!(input.kernelcache.data, b"kc");
         assert_eq!(&input.device_tree.kind, b"dtre");

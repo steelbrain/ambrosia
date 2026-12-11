@@ -74,6 +74,13 @@ release's image is published with the release.
   `the boot manifest doesn't parse: ...` or
   `the LocalPolicy's manifest doesn't parse: ...`, where one line named
   both.
+- A restore boot doesn't write over the ramdisk's loader object before it
+  unpacks the ramdisk from it. On a guest whose RAM ended less than about
+  5 MiB past the object, the carveouts at the top of RAM landed on it; such
+  a guest now stops with
+  `RAM the boot may write doesn't hold <what> where the layout puts it`,
+  naming the first carveout that would have landed on it
+  ([docs/restore.md](docs/restore.md#the-restore-bundle)).
 - RAM that doesn't start on a 32 MiB boundary stops the boot with
   `RAM starts at <address>, which is not on a 32 MiB boundary, so its first 32 MiB are not one of the blocks the kernel maps itself in`,
   where the layout took RAM's first 32 MiB for one of the kernel's blocks

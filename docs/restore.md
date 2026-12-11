@@ -35,7 +35,9 @@ The bundle's members, each named for its role:
 The ramdisk, an IM4P (`rdsk`) whose payload is the raw APFS container the
 restore OS mounts as `md0`, rides on its own loader object
 (`-device loader,file=<ramdisk>,addr=0x180000000,force-raw=on`), since it is
-hundreds of megabytes.
+hundreds of megabytes. RAM must go on past it for the carveouts at the top of
+RAM, about 5 MiB, since Ambrosia doesn't write over the ramdisk before it has
+unpacked it.
 
 The restore kernelcache and device tree are the installed system's own
 images, so the restore boot reuses the kernel-collection load, the
