@@ -116,6 +116,8 @@ pub enum Error {
     },
     /// A redirect can't be made; the string says which and why.
     Redirect(String),
+    /// The Boot KC can't take the kexts marked `Early`; the string says why.
+    BootKc(&'static str),
     /// A kext the configuration names can't be placed: its bundle
     /// identifier, and why.
     Kext(String, KextError),
@@ -165,6 +167,7 @@ impl fmt::Display for Error {
             ),
             Error::Place(what) => write!(f, "can't build the Auxiliary KC: {what}"),
             Error::Redirect(what) => write!(f, "Kernel.Redirect {what}"),
+            Error::BootKc(what) => write!(f, "can't place the early kexts in the Boot KC: {what}"),
             Error::NoPrelinkArray => f.write_str(
                 "the prelink info has no _PrelinkInfoDictionary array to add the kexts to",
             ),
@@ -668,6 +671,7 @@ pub fn prepare(
     let (early_placed, early_exports) = if early_kexts.is_empty() {
         (Vec::new(), BTreeMap::new())
     } else {
+        crate::bootkc::refuse_taken_ids(&h, &early_kexts, &aux_kexts)?;
         crate::bootkc::inject(kc, lo, &early_kexts, &symbols, log)?
     };
     let mut aux_exports: BTreeMap<String, u64> = BTreeMap::new();
@@ -1464,6 +1468,11 @@ mod tests {
         assert_eq!(
             Error::Populate(tree::Error::DisplayNodeTaken(1)).to_string(),
             "/arm-io already has a node with display 1's name in Graphics.DisplayNode"
+        );
+        assert_eq!(
+            Error::BootKc("the Boot KC has no LC_DYLD_CHAINED_FIXUPS").to_string(),
+            "can't place the early kexts in the Boot KC: the Boot KC has no \
+             LC_DYLD_CHAINED_FIXUPS"
         );
     }
 

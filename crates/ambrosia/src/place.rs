@@ -52,7 +52,7 @@ pub(crate) const KMOD_INFO_OUTSIDE: KextError =
 /// executable, or past its place in the collection, which
 /// [`crate::kext::Kext::parse`] and the layout rule out.
 const SEGMENT_OUTSIDE: KextError = KextError::Place(
-    "a segment of it runs past the end of the executable or of its place in the Auxiliary KC",
+    "a segment of it runs past the end of the executable or of its place in the collection",
 );
 
 fn get_u32(d: &[u8], at: usize) -> Option<u32> {

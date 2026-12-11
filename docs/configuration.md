@@ -148,7 +148,12 @@ free space the Boot KC's own segments end with, so it must be small:
 about 12 KiB of each of `__TEXT`, `__TEXT_EXEC` and `__DATA_CONST` on the
 26.x collections tested, and less of `__DATA`. A kext that doesn't fit
 stops the boot with
-`boot failed: kext <id>: the Boot KC has no room left for it in a segment`.
+`boot failed: kext <id>: the Boot KC's <segment> has no room left for it`,
+naming the first collection segment it doesn't fit. An early kext's
+identifier must be its own: one the Boot KC already has, or another kext
+under `Kernel` > `Add` has, stops the boot with
+`boot failed: kext <id>: the Boot KC already has an entry with its identifier`
+or `... another kext under Kernel.Add has its identifier`.
 It gets a fileset entry and a prelink dictionary like any Boot KC kext,
 so its personalities match as Apple's do, and its pointers are rebased
 and signed by the kernel's first pass over the collection's chained

@@ -295,7 +295,8 @@ fn bind_target(
     } else if let Some(&target) = exports.get(name) {
         if target >= (1 << 30) {
             return Err(KextError::Place(
-                "a symbol it imports from another kext is 1 GiB or more into the Auxiliary KC",
+                "a symbol it imports from another placed kext is 1 GiB or more above its \
+                 collection's base",
             ));
         }
         Ok((target, sibling_level))

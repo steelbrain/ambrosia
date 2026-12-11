@@ -408,9 +408,11 @@ needs before user space. The kernel treats it as one of Apple's.
   front of `_PrelinkInfoDictionary`.
 
 It is in the handover with the Auxiliary KC's kexts, at its slid address.
-The log gives each:
+The log gives the room each Boot KC segment has, from the first 4 KiB
+boundary past its used part, and then each kext placed:
 
 ```text
+ambrosia: Boot KC room: __TEXT <size>, __TEXT_EXEC <size>, __DATA_CONST <size>, __DATA <size>
 ambrosia: Boot KC: kext <id> at <address>, <size> bytes, kmod <address>
 ```
 

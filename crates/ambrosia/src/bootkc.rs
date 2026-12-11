@@ -56,7 +56,43 @@ fn put(d: &mut [u8], at: usize, v: &[u8]) -> Option<()> {
 }
 
 fn bad(what: &'static str) -> Error {
-    Error::Place(what)
+    Error::BootKc(what)
+}
+
+/// The error for a kext that doesn't fit what is left of the Boot KC's
+/// segment `name`.
+fn no_room(name: &str) -> KextError {
+    KextError::Place(match name {
+        "__TEXT" => "the Boot KC's __TEXT has no room left for it",
+        "__TEXT_EXEC" => "the Boot KC's __TEXT_EXEC has no room left for it",
+        "__DATA_CONST" => "the Boot KC's __DATA_CONST has no room left for it",
+        _ => "the Boot KC's __DATA has no room left for it",
+    })
+}
+
+/// Refuses an early kext whose identifier is taken: by a member of the
+/// Boot KC `h`, or by another kext the configuration adds, early or not.
+/// The kernel would find two kexts by that name.
+pub fn refuse_taken_ids(
+    h: &Header,
+    early: &[KextInput<'_>],
+    aux: &[KextInput<'_>],
+) -> Result<(), Error> {
+    for (i, k) in early.iter().enumerate() {
+        if h.entries.iter().any(|e| e.id == k.id) {
+            return Err(Error::Kext(
+                k.id.into(),
+                KextError::Place("the Boot KC already has an entry with its identifier"),
+            ));
+        }
+        if early[..i].iter().chain(aux).any(|o| o.id == k.id) {
+            return Err(Error::Kext(
+                k.id.into(),
+                KextError::Place("another kext under Kernel.Add has its identifier"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A collection segment's span and where its free tail starts.
@@ -346,6 +382,20 @@ pub fn inject(
             next: used,
         });
     }
+    // The room each segment has from the first 4 KiB boundary past its used
+    // part, where a kext's segment would start.
+    let room = |f: &Free| {
+        f.next
+            .checked_next_multiple_of(PAGE_4K)
+            .map_or(0, |at| f.end.saturating_sub(at))
+    };
+    log(format_args!(
+        "Boot KC room: __TEXT {:#x}, __TEXT_EXEC {:#x}, __DATA_CONST {:#x}, __DATA {:#x}",
+        room(&free[0]),
+        room(&free[1]),
+        room(&free[2]),
+        room(&free[3])
+    ));
 
     // Lay each kext's segments in the tails.
     let mut parsed = Vec::with_capacity(kexts.len());
@@ -378,10 +428,7 @@ pub fn inject(
             // follows.
             let end = va + s.extent;
             if end > f.end {
-                return Err(Error::Kext(
-                    ki.id.into(),
-                    KextError::Place("the Boot KC has no room left for it in a segment"),
-                ));
+                return Err(Error::Kext(ki.id.into(), no_room(name)));
             }
             f.next = end;
             p.segs.push(Seg {
@@ -452,7 +499,10 @@ pub fn inject(
         .iter()
         .find(|s| s.name == "__PRELINK_INFO")
         .ok_or(Error::NoPrelinkArray)?;
-    insert_prelink(kc, (pi.fileoff, pi.filesize), &dicts)?;
+    insert_prelink(kc, (pi.fileoff, pi.filesize), &dicts).map_err(|e| match e {
+        Error::NoRoom => bad("its prelink info has no room left for the kexts' dictionaries"),
+        e => e,
+    })?;
     Ok((placed, exports))
 }
 
@@ -554,6 +604,40 @@ mod tests {
         let mut full = collection();
         put(&mut full, 32 + 88 + 40, &[1]);
         assert!(add_fileset_entry(&mut full, 0, "org.example.k", 0x9000).is_err());
+    }
+
+    #[test]
+    fn refuses_an_early_kext_whose_identifier_is_taken() {
+        let mut kc = collection();
+        put(&mut kc, 0, &0xfeed_facfu32.to_le_bytes());
+        add_fileset_entry(&mut kc, 0, "org.example.member", 0x9000).unwrap();
+        let h = Header::parse(&kc).unwrap();
+        let kext = |id| KextInput {
+            id,
+            info: b"",
+            exe: b"",
+        };
+        let taken = |id: &str, why| Err(Error::Kext(id.into(), KextError::Place(why)));
+        assert_eq!(
+            refuse_taken_ids(&h, &[kext("org.example.member")], &[]),
+            taken(
+                "org.example.member",
+                "the Boot KC already has an entry with its identifier"
+            )
+        );
+        let another = "another kext under Kernel.Add has its identifier";
+        assert_eq!(
+            refuse_taken_ids(&h, &[kext("org.example.a"), kext("org.example.a")], &[]),
+            taken("org.example.a", another)
+        );
+        assert_eq!(
+            refuse_taken_ids(&h, &[kext("org.example.a")], &[kext("org.example.a")]),
+            taken("org.example.a", another)
+        );
+        assert_eq!(
+            refuse_taken_ids(&h, &[kext("org.example.a")], &[kext("org.example.b")]),
+            Ok(())
+        );
     }
 
     #[test]
