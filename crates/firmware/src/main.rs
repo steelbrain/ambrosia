@@ -57,6 +57,11 @@ const PCIE_WINDOW: (u64, u64) = (0x5000_0000, mmu::RAM_BASE - 0x5000_0000);
 /// `platform-name`.
 const PLATFORM_NAME: &str = "vmapple2";
 
+/// vmapple's chip ID and board ID, which iBoot writes to `/chosen`, and the
+/// `CHIP` and `BORD` of every manifest Apple personalizes for the machine.
+const CHIP_ID: u32 = 0xfe00;
+const BOARD_ID: u32 = 0x20;
+
 /// Whether the machine has avp-rtc, the clock macOS keeps its offset to
 /// calendar time with, at 0x30240000: its ID register, at +0x40, reads
 /// 0xf001, the value on which iBoot keeps it in the device tree. A machine
@@ -244,6 +249,8 @@ extern "C" fn main() -> ! {
         region: cfg::region(),
         soc_name: cfg::soc_name(),
         platform_name: PLATFORM_NAME.into(),
+        chip_id: CHIP_ID,
+        board_id: BOARD_ID,
         display: framebuffer,
         display_nodes: config.display_nodes.clone(),
         avp_rtc: avp_rtc(),
@@ -327,6 +334,8 @@ fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
         region: cfg::region(),
         soc_name: cfg::soc_name(),
         platform_name: PLATFORM_NAME.into(),
+        chip_id: CHIP_ID,
+        board_id: BOARD_ID,
         display: None,
         display_nodes: alloc::vec::Vec::new(),
         avp_rtc: avp_rtc(),

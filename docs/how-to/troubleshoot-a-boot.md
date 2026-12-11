@@ -166,6 +166,13 @@ read but couldn't be laid out:
 - `the boot manifest doesn't parse: ...` or
   `the LocalPolicy's manifest doesn't parse: ...`: that manifest, as read
   from the disk, is not an IM4M Ambrosia can read.
+- `the boot manifest has no <property>, so it names no machine it was personalized for`
+  or
+  `the boot manifest's <property> is <value>, not the machine's <value>, so it was personalized for another machine`:
+  the boot manifest's `CHIP` or `BORD` is missing or isn't the machine's,
+  0xfe00 or 0x20, so the manifest was not personalized for a vmapple
+  guest. In a restore boot, the boot manifest is the bundle's
+  `apticket.der`.
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:
   `/arm-io` already has a node by the name `DisplayNode` gives display
   `<i>`, counting from 0.

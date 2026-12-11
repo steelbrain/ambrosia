@@ -43,6 +43,12 @@ pub struct Machine {
     /// The platform's name, which iBoot writes to the root's
     /// `platform-name`.
     pub platform_name: String,
+    /// The chip's ID, for `/chosen/chip-id`. The boot manifest's `CHIP`
+    /// must be this: Apple personalizes a manifest for one chip and board.
+    pub chip_id: u32,
+    /// The board's ID, for `/chosen/board-id`, which the boot manifest's
+    /// `BORD` must be.
+    pub board_id: u32,
     /// The display a graphics driver module set up, if any (`graphics.rs`),
     /// which the kernel's console takes over. It says how many displays the
     /// module's device drives.
@@ -148,6 +154,19 @@ pub enum Error {
     /// `/arm-io` already has a child named as a display's node: the
     /// display's index.
     DisplayNodeTaken(usize),
+    /// The boot manifest has no such property, `CHIP` or `BORD`, so it
+    /// names no chip or board it was personalized for.
+    NoMachineId(&'static str),
+    /// The boot manifest was personalized for another machine: its `CHIP`
+    /// or `BORD`, as it gives it, is not the machine's.
+    OtherMachine {
+        /// The property, `CHIP` or `BORD`.
+        property: &'static str,
+        /// The manifest's value.
+        manifest: u64,
+        /// The machine's.
+        machine: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -166,6 +185,19 @@ impl fmt::Display for Error {
             Error::DisplayNodeTaken(i) => write!(
                 f,
                 "/arm-io already has a node with display {i}'s name in Graphics.DisplayNode"
+            ),
+            Error::NoMachineId(property) => write!(
+                f,
+                "the boot manifest has no {property}, so it names no machine it was personalized for"
+            ),
+            Error::OtherMachine {
+                property,
+                manifest,
+                machine,
+            } => write!(
+                f,
+                "the boot manifest's {property} is {manifest:#x}, not the machine's {machine:#x}, \
+                 so it was personalized for another machine"
             ),
         }
     }
@@ -293,13 +325,26 @@ fn directive(spec: &[u8], m: &Machine) -> Result<Option<Vec<u8>>, Error> {
     Ok(None)
 }
 
-/// The manifest's own property `code`, or `default` where the manifest has
-/// no 32-bit integer for it.
-fn manifest_u32(manifest: &Manifest<'_>, code: &[u8; 4], default: u32) -> u32 {
-    match manifest.get(code) {
-        Some(Value::Int(v)) => u32::try_from(v).unwrap_or(default),
-        _ => default,
+/// Checks that the boot manifest's `CHIP` and `BORD` are the machine's
+/// chip and board IDs, which iBoot writes to `/chosen`: the kernel checks
+/// the manifest against them, and a manifest without them, or with others,
+/// is not one personalized for this machine.
+fn check_machine_ids(manifest: &Manifest<'_>, m: &Machine) -> Result<(), Error> {
+    for (property, machine) in [("CHIP", m.chip_id), ("BORD", m.board_id)] {
+        let code = property.as_bytes().try_into().unwrap();
+        match manifest.get(code) {
+            Some(Value::Int(v)) if v == u64::from(machine) => {}
+            Some(Value::Int(v)) => {
+                return Err(Error::OtherMachine {
+                    property,
+                    manifest: v,
+                    machine,
+                });
+            }
+            _ => return Err(Error::NoMachineId(property)),
+        }
     }
+    Ok(())
 }
 
 /// A manifest property as iBoot writes it into the tree: a boolean as 32
@@ -566,8 +611,8 @@ fn chosen(
     seed: &[u8; 48],
     restore: bool,
 ) -> Result<(), Error> {
-    let chip = manifest_u32(manifest, b"CHIP", 0xfe00);
-    let board = manifest_u32(manifest, b"BORD", 0x20);
+    check_machine_ids(manifest, m)?;
+    let (chip, board) = (m.chip_id, m.board_id);
     let version = firmware_version();
 
     for &(name, v) in CHOSEN_U32 {
@@ -968,6 +1013,8 @@ mod tests {
             region: "D/A".into(),
             soc_name: "Apple M1 (Virtual)".into(),
             platform_name: "vmapple2".into(),
+            chip_id: 0xfe00,
+            board_id: 0x20,
             display: None,
             display_nodes: Vec::new(),
             avp_rtc: true,
@@ -1020,29 +1067,65 @@ mod tests {
         }
     }
 
-    /// A CHIP or BORD that doesn't fit 32 bits is taken as absent, not cut.
+    /// The boot manifest's CHIP and BORD must be the machine's: one without
+    /// either, or with another value, even one that agrees in its low 32
+    /// bits, is refused with the property named.
     #[test]
-    fn chip_and_board() {
+    fn manifest_must_be_for_the_machine() {
         use crate::im4m::{Entry, Property};
-        let manifest = Manifest {
+        let manifest = |props: &[(&[u8; 4], Value<'static>)]| Manifest {
             raw: &[],
             entries: vec![Entry {
                 code: *b"MANP",
-                properties: vec![
-                    Property {
-                        code: *b"CHIP",
-                        value: Value::Int(0xfe01),
-                    },
-                    Property {
-                        code: *b"BORD",
-                        value: Value::Int(0x1_0000_0020),
-                    },
-                ],
+                properties: props
+                    .iter()
+                    .map(|&(code, value)| Property { code: *code, value })
+                    .collect(),
             }],
         };
-        assert_eq!(manifest_u32(&manifest, b"CHIP", 0xfe00), 0xfe01);
-        assert_eq!(manifest_u32(&manifest, b"BORD", 0x20), 0x20);
-        assert_eq!(manifest_u32(&manifest, b"ECID", 7), 7);
+        let m = machine();
+        let (chip, bord) = (b"CHIP", b"BORD");
+        let ok = manifest(&[(chip, Value::Int(0xfe00)), (bord, Value::Int(0x20))]);
+        assert_eq!(check_machine_ids(&ok, &m), Ok(()));
+        let other = manifest(&[(chip, Value::Int(0xfe01)), (bord, Value::Int(0x20))]);
+        let e = check_machine_ids(&other, &m).unwrap_err();
+        assert_eq!(
+            e,
+            Error::OtherMachine {
+                property: "CHIP",
+                manifest: 0xfe01,
+                machine: 0xfe00
+            }
+        );
+        assert_eq!(
+            e.to_string(),
+            "the boot manifest's CHIP is 0xfe01, not the machine's 0xfe00, so it was \
+             personalized for another machine"
+        );
+        let wide = manifest(&[
+            (chip, Value::Int(0xfe00)),
+            (bord, Value::Int(0x1_0000_0020)),
+        ]);
+        assert_eq!(
+            check_machine_ids(&wide, &m),
+            Err(Error::OtherMachine {
+                property: "BORD",
+                manifest: 0x1_0000_0020,
+                machine: 0x20
+            })
+        );
+        let no_board = manifest(&[(chip, Value::Int(0xfe00))]);
+        let e = check_machine_ids(&no_board, &m).unwrap_err();
+        assert_eq!(e, Error::NoMachineId("BORD"));
+        assert_eq!(
+            e.to_string(),
+            "the boot manifest has no BORD, so it names no machine it was personalized for"
+        );
+        let not_int = manifest(&[(chip, Value::Data(&[0, 0xfe])), (bord, Value::Int(0x20))]);
+        assert_eq!(
+            check_machine_ids(&not_int, &m),
+            Err(Error::NoMachineId("CHIP"))
+        );
     }
 
     #[test]

@@ -48,6 +48,8 @@ fn machine() -> Machine {
         region: "D/A".into(),
         soc_name: "Apple M1 (Virtual)".into(),
         platform_name: "vmapple2".into(),
+        chip_id: 0xfe00,
+        board_id: 0x20,
         display: None,
         display_nodes: Vec::new(),
         avp_rtc: true,

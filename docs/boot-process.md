@@ -424,8 +424,11 @@ firmware gives.
 - the security state of a Full Security boot, such as `secure-boot`,
   `effective-security-mode-ap` and `effective-production-status-ap` set to
   1, and the other fixed values iBoot writes;
-- `chip-id` and `board-id` from the boot manifest's `CHIP` and `BORD`;
-  `unique-chip-id`, the ECID; and `unique-device-id`;
+- `chip-id` and `board-id`, the machine's, 0xfe00 and 0x20, which the
+  firmware gives; `unique-chip-id`, the ECID; and `unique-device-id`. The
+  boot manifest's `CHIP` and `BORD` must be the same, since Apple
+  personalizes a manifest for one chip and board; one without them, or with
+  others, stops the boot;
 - `firmware-version`, `system-firmware-version` and the iBoot stage tags,
   as `Ambrosia-<version>`;
 - `random-seed` and `cl4-entropy` from the boot's seed, and `boot-nonce`

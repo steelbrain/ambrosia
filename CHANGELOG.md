@@ -74,6 +74,13 @@ release's image is published with the release.
   `the boot manifest doesn't parse: ...` or
   `the LocalPolicy's manifest doesn't parse: ...`, where one line named
   both.
+- A boot manifest without a `CHIP` or `BORD`, or with one that isn't the
+  machine's, 0xfe00 and 0x20 on vmapple, stops the boot with
+  `the boot manifest has no <property>, so it names no machine it was personalized for`
+  or
+  `the boot manifest's <property> is <value>, not the machine's <value>, so it was personalized for another machine`,
+  where `/chosen` took the manifest's value, or vmapple's where it had none
+  ([docs/boot-process.md](docs/boot-process.md#the-device-tree)).
 - A kext under `Kernel` > `Add` whose Info.plist names no
   `CFBundleExecutable` stops the boot with
   `<path>/Contents/Info.plist names no CFBundleExecutable; Ambrosia places only kexts with an executable`,
