@@ -114,7 +114,7 @@ fn expected(key: &str) -> (&'static str, bool) {
         "Add" | "Patch" | "Redirect" | "ExportVtableDiscriminators" => ("an array", false),
         "Enabled" => ("a boolean, <true/> or <false/>", false),
         "Find" | "Replace" => ("data, base64 in <data>", true),
-        "Count" => ("an integer", false),
+        "Count" | "Expect" => ("an integer", false),
         "BundlePath" | "Identifier" | "Symbol" | "To" | "CFBundleIdentifier" => ("a string", true),
         _ => ("a string", false),
     }

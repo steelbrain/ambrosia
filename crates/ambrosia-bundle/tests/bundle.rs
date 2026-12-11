@@ -533,6 +533,14 @@ fn configuration_errors() {
         "config.plist: Kernel.Redirect[0].Symbol is missing or not a string",
     );
     refused(
+        "patch-expect",
+        b"<dict><key>Kernel</key><dict><key>Patch</key><array><dict><key>Identifier</key>\
+              <string>x</string><key>Find</key><data>AQ==</data><key>Replace</key>\
+              <data>Ag==</data><key>Expect</key><string>1</string></dict></array></dict></dict>",
+        |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Patch[0].Expect"),
+        "config.plist: Kernel.Patch[0].Expect is not an integer",
+    );
+    refused(
         "patch",
         b"<dict><key>Kernel</key><dict><key>Patch</key><array><dict><key>Identifier</key>\
               <string>x</string><key>Find</key><data>AQ==</data><key>Replace</key>\
