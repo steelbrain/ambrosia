@@ -15,8 +15,9 @@ use alloc::vec::Vec;
 /// it first.
 pub const CONFIG: &str = "config.plist";
 
-/// The most bytes a bundle may take: the 512 MiB from 0x120000000, where
-/// QEMU's generic loader puts it, up to the firmware's heap.
+/// The most bytes a bundle may take: the 512 MiB from where QEMU's generic
+/// loader puts it, [`BUNDLE_OFFSET`](crate::ram::BUNDLE_OFFSET) into RAM, up
+/// to the firmware's heap.
 pub const MAX_LEN: usize = 512 << 20;
 
 const HEADER: usize = 110;

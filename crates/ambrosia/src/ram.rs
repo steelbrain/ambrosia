@@ -8,8 +8,8 @@
 //! gives RAM's base and size, makes the heap and reads the bundle where the
 //! [`Plan`] says, and hands the boot only RAM the plan lets it write.
 
-/// How far into RAM QEMU's generic loader puts a configuration bundle: at
-/// 0x120000000 on vmapple, whose RAM starts at 4 GiB.
+/// How far into RAM QEMU's generic loader puts a configuration bundle. The
+/// firmware, which knows where RAM starts, asserts the address that makes.
 pub const BUNDLE_OFFSET: u64 = 512 << 20;
 /// How far into RAM the heap starts, right after the most a bundle takes.
 pub const HEAP_OFFSET: u64 = 1 << 30;
@@ -17,9 +17,9 @@ pub const HEAP_OFFSET: u64 = 1 << 30;
 pub const HEAP_SIZE: u64 = 1 << 30;
 /// How much of the top of RAM the heap leaves free, for the carveouts there.
 pub const TOP_ROOM: u64 = 64 << 20;
-/// How far into RAM QEMU's generic loader puts a restore ramdisk: at
-/// 0x180000000 on vmapple, just above the heap on the 8 GiB guest a restore
-/// boot runs on.
+/// How far into RAM QEMU's generic loader puts a restore ramdisk: just above
+/// the heap on the 8 GiB guest a restore boot runs on. The firmware asserts
+/// the address that makes.
 pub const RAMDISK_OFFSET: u64 = 2 << 30;
 
 // The bundle's room, up to the heap, is the most the bundle's reader takes.
