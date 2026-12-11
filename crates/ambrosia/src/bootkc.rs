@@ -30,6 +30,10 @@ const PAGE_4K: u64 = 0x1000;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_FILESET_ENTRY: u32 = 0x8000_0035;
 const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
+/// The size of a `segment_command_64`, which its `section_64`s follow.
+const SEGMENT_SIZE: usize = 72;
+/// The size of a `section_64`.
+const SECTION_SIZE: usize = 80;
 /// `DYLD_CHAINED_PTR_64_KERNEL_CACHE`.
 const KC_POINTER_FORMAT: u16 = 8;
 /// A page with no chain.
@@ -102,42 +106,90 @@ struct Free {
     next: u64,
 }
 
+/// A fileset member's segment, as its load command gives it.
+struct MemberSeg {
+    name: String,
+    va: u64,
+    vs: u64,
+    /// Where its last section ends, if it has sections.
+    sections_end: Option<u64>,
+}
+
+/// The segments of the fileset member whose header is at file offset `fo` in
+/// `kc`. Each load command must lie within the header's `sizeofcmds`, and a
+/// segment's sections within its command.
+fn member_segments(kc: &[u8], fo: u64) -> Result<Vec<MemberSeg>, Error> {
+    let truncated = || bad("a fileset member's load commands are truncated");
+    let d = usize::try_from(fo)
+        .ok()
+        .and_then(|fo| kc.get(fo..))
+        .ok_or_else(truncated)?;
+    let ncmds = u32_at(d, 16).ok_or_else(truncated)?;
+    let end = 32 + u32_at(d, 20).ok_or_else(truncated)? as usize;
+    if end > d.len() {
+        return Err(truncated());
+    }
+    let mut segs = Vec::new();
+    let mut at = 32;
+    for _ in 0..ncmds {
+        let cmd = u32_at(d, at).ok_or_else(truncated)?;
+        let size = u32_at(d, at + 4).ok_or_else(truncated)? as usize;
+        if size < 8 || at + size > end {
+            return Err(truncated());
+        }
+        if cmd == LC_SEGMENT_64 {
+            let nsects = u32_at(d, at + 64).ok_or_else(truncated)? as usize;
+            if size < SEGMENT_SIZE + SECTION_SIZE * nsects {
+                return Err(truncated());
+            }
+            let mut sections_end: Option<u64> = None;
+            for i in 0..nsects {
+                let sect = at + SEGMENT_SIZE + SECTION_SIZE * i;
+                let addr = u64_at(d, sect + 32).ok_or_else(truncated)?;
+                let len = u64_at(d, sect + 40).ok_or_else(truncated)?;
+                let e = addr.checked_add(len).ok_or(bad(
+                    "a fileset member's section ends past the address space",
+                ))?;
+                sections_end = Some(sections_end.map_or(e, |m| m.max(e)));
+            }
+            let name = d.get(at + 8..at + 24).ok_or_else(truncated)?;
+            let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            segs.push(MemberSeg {
+                name: String::from_utf8_lossy(&name[..len]).into_owned(),
+                va: u64_at(d, at + 24).ok_or_else(truncated)?,
+                vs: u64_at(d, at + 32).ok_or_else(truncated)?,
+                sections_end,
+            });
+        }
+        at += size;
+    }
+    Ok(segs)
+}
+
 /// Where the used part of the collection segment `[lo_va, hi_va)` ends: past
 /// the last section of every fileset member's segment in it (its memory size
 /// if it has none: the linker rounds the last member's segment up to the
 /// collection segment's end, over the padding), and past its last non-zero
 /// byte.
 fn used_end(kc: &[u8], lo: u64, h: &Header, lo_va: u64, hi_va: u64) -> Result<u64, Error> {
-    let truncated = || bad("a fileset member's header is truncated");
     let mut end = lo_va;
     for e in &h.entries {
-        let fo = e.fileoff as usize;
-        let ncmds = u32_at(kc, fo + 16).ok_or_else(truncated)? as usize;
-        let mut at = fo + 32;
-        for _ in 0..ncmds {
-            let cmd = u32_at(kc, at).ok_or_else(truncated)?;
-            let size = u32_at(kc, at + 4).ok_or_else(truncated)? as usize;
-            if cmd == LC_SEGMENT_64 {
-                let va = u64_at(kc, at + 24).ok_or_else(truncated)?;
-                let vs = u64_at(kc, at + 32).ok_or_else(truncated)?;
-                let nsects = u32_at(kc, at + 64).ok_or_else(truncated)? as usize;
-                if vs > 0 && va >= lo_va && va < hi_va {
-                    let mut seg_end = if nsects == 0 { va + vs } else { va };
-                    for i in 0..nsects {
-                        let sect = at + 72 + 80 * i;
-                        let addr = u64_at(kc, sect + 32).ok_or_else(truncated)?;
-                        let len = u64_at(kc, sect + 40).ok_or_else(truncated)?;
-                        seg_end = seg_end.max(addr + len);
-                    }
-                    end = end.max(seg_end);
-                }
+        for s in member_segments(kc, e.fileoff)? {
+            if s.vs > 0 && s.va >= lo_va && s.va < hi_va {
+                let seg_end = match s.sections_end {
+                    Some(e) => e.max(s.va),
+                    None => s.va.checked_add(s.vs).ok_or(bad(
+                        "a fileset member's segment ends past the address space",
+                    ))?,
+                };
+                end = end.max(seg_end);
             }
-            at += size;
         }
     }
-    let (a, b) = ((lo_va - lo) as usize, (hi_va - lo) as usize);
-    let bytes = kc
-        .get(a..b)
+    let offset = |va: u64| va.checked_sub(lo).and_then(|o| usize::try_from(o).ok());
+    let bytes = offset(lo_va)
+        .zip(offset(hi_va))
+        .and_then(|(a, b)| kc.get(a..b))
         .ok_or(bad("a Boot KC segment runs past the collection"))?;
     if let Some(last) = bytes.iter().rposition(|&c| c != 0) {
         end = end.max(lo_va + last as u64 + 1);
@@ -145,41 +197,36 @@ fn used_end(kc: &[u8], lo: u64, h: &Header, lo_va: u64, hi_va: u64) -> Result<u6
     Ok(end)
 }
 
-/// A fileset member's segment: its address and size, by name.
-fn member_segment(kc: &[u8], fo: usize, name: &str) -> Option<(u64, u64)> {
-    let ncmds = u32_at(kc, fo + 16)? as usize;
-    let mut at = fo + 32;
-    for _ in 0..ncmds {
-        let size = u32_at(kc, at + 4)? as usize;
-        if u32_at(kc, at)? == LC_SEGMENT_64 {
-            let n = kc.get(at + 8..at + 24)?;
-            let len = n.iter().position(|&b| b == 0).unwrap_or(16);
-            if &n[..len] == name.as_bytes() {
-                return Some((u64_at(kc, at + 24)?, u64_at(kc, at + 32)?));
-            }
-        }
-        at += size;
-    }
-    None
+/// The fileset member's segment `name`: its address and size.
+fn member_segment(kc: &[u8], fo: u64, name: &str) -> Result<Option<(u64, u64)>, Error> {
+    Ok(member_segments(kc, fo)?
+        .into_iter()
+        .find(|s| s.name == name)
+        .map(|s| (s.va, s.vs)))
 }
 
-/// Where in the collection's `__TEXT_EXEC` kext code may go: the part the
-/// kernel maps executable for its kexts, `segPLKTEXTEXEC` in XNU's
-/// arm_vm_init.c. With the kernel's own `__TEXT_EXEC` at the segment's
-/// start, the kexts' code follows the kernel's `__LAST`; otherwise (macOS 26)
-/// it comes before the kernel's code. Past either is the kernel's own code
-/// and `__LAST`, which it maps non-executable once it has booted.
+/// Where in the collection's `__TEXT_EXEC`, `[seg.0, seg.1)`, kext code may
+/// go: the part the kernel maps executable for its kexts, `segPLKTEXTEXEC`
+/// in XNU's arm_vm_init.c. With the kernel's own `__TEXT_EXEC` at the
+/// segment's start, the kexts' code follows the kernel's `__LAST`; otherwise
+/// (macOS 26) it comes before the kernel's code. Past either is the kernel's
+/// own code and `__LAST`, which it maps non-executable once it has booted.
 fn kext_text_exec(kc: &[u8], h: &Header, seg: (u64, u64)) -> Result<(u64, u64), Error> {
     let k = h
         .entries
         .iter()
         .find(|e| e.id == "com.apple.kernel")
         .ok_or(bad("the Boot KC has no com.apple.kernel"))?;
-    let fo = k.fileoff as usize;
-    let text = member_segment(kc, fo, "__TEXT_EXEC").ok_or(bad("the kernel has no __TEXT_EXEC"))?;
+    let text = member_segment(kc, k.fileoff, "__TEXT_EXEC")?
+        .ok_or(bad("the kernel has no __TEXT_EXEC"))?;
     if text.0 == seg.0 {
-        let last = member_segment(kc, fo, "__LAST").ok_or(bad("the kernel has no __LAST"))?;
-        Ok((last.0 + last.1, seg.0 + seg.1))
+        let last =
+            member_segment(kc, k.fileoff, "__LAST")?.ok_or(bad("the kernel has no __LAST"))?;
+        let from = last
+            .0
+            .checked_add(last.1)
+            .ok_or(bad("the kernel's __LAST ends past the address space"))?;
+        Ok((from, seg.1))
     } else {
         Ok((seg.0, text.0))
     }
@@ -197,29 +244,12 @@ fn chained_fixups(kc: &[u8]) -> Result<(usize, usize), Error> {
             let len = u32_at(kc, at + 12).ok_or(bad("bad LC_DYLD_CHAINED_FIXUPS"))?;
             return Ok((off as usize, len as usize));
         }
-        at += size as usize;
-    }
-    Err(bad("the Boot KC has no LC_DYLD_CHAINED_FIXUPS"))
-}
-
-/// The collection's `LC_SEGMENT_64`s in load-command order, as the chained
-/// fixups' segment indexes count them: (file offset, file size).
-fn segment_order(kc: &[u8]) -> Vec<(u64, u64)> {
-    let ncmds = u32_at(kc, 16).unwrap_or(0) as usize;
-    let (mut at, mut out) = (32, Vec::new());
-    for _ in 0..ncmds {
-        let (Some(cmd), Some(size)) = (u32_at(kc, at), u32_at(kc, at + 4)) else {
-            break;
-        };
-        if cmd == LC_SEGMENT_64 {
-            out.push((
-                u64_at(kc, at + 40).unwrap_or(0),
-                u64_at(kc, at + 48).unwrap_or(0),
-            ));
+        if size < 8 {
+            return Err(bad("the Boot KC's load commands are truncated"));
         }
         at += size as usize;
     }
-    out
+    Err(bad("the Boot KC has no LC_DYLD_CHAINED_FIXUPS"))
 }
 
 /// Threads `fx`, (file offset, word without `next`), into the collection's
@@ -228,7 +258,14 @@ fn segment_order(kc: &[u8]) -> Vec<(u64, u64)> {
 /// them if it had none.
 fn join_chains(kc: &mut [u8], mut fx: Vec<(u64, u64)>) -> Result<(), Error> {
     let (table, len) = chained_fixups(kc)?;
-    let segs = segment_order(kc);
+    // The chained fixups count the collection's LC_SEGMENT_64s in load-command
+    // order: (file offset, file size).
+    let segs: Vec<(u64, u64)> = Header::parse(kc)
+        .map_err(Error::Kernel)?
+        .segments
+        .iter()
+        .map(|s| (s.fileoff, s.filesize))
+        .collect();
     let t = |o: usize| table + o;
     let truncated = || bad("the Boot KC's chained fixups are truncated");
     if table + len > kc.len() {
@@ -242,7 +279,7 @@ fn join_chains(kc: &mut [u8], mut fx: Vec<(u64, u64)>) -> Result<(), Error> {
         let pos = fx[i].0;
         let si = segs
             .iter()
-            .position(|&(o, s)| pos >= o && pos < o + s)
+            .position(|&(o, s)| pos.checked_sub(o).is_some_and(|into| into < s))
             .filter(|&si| si < seg_count)
             .ok_or(bad("a kext slot is in no Boot KC segment"))?;
         let info = u32_at(kc, t(starts + 4 + 4 * si)).ok_or_else(truncated)? as usize;
@@ -260,10 +297,13 @@ fn join_chains(kc: &mut [u8], mut fx: Vec<(u64, u64)>) -> Result<(), Error> {
         }
         let seg_off = u64_at(kc, s + 8).ok_or_else(truncated)?;
         let page_count = u64::from(u16_at(kc, s + 20).ok_or_else(truncated)?);
-        let page = (pos - seg_off) / page_size;
-        if page >= page_count {
-            return Err(bad("a kext slot is past its segment's chained-fixup pages"));
-        }
+        let page = pos
+            .checked_sub(seg_off)
+            .map(|into| into / page_size)
+            .filter(|&page| page < page_count)
+            .ok_or(bad(
+                "a kext slot is outside its segment's chained-fixup pages",
+            ))?;
         let page_lo = seg_off + page * page_size;
         // This page's kext slots.
         let mut j = i;
@@ -367,14 +407,23 @@ pub fn inject(
             .iter()
             .find(|s| s.name == name)
             .ok_or(bad("the Boot KC lacks a segment a kext goes in"))?;
+        let end = s
+            .vmaddr
+            .checked_add(s.vmsize)
+            .ok_or(bad("a Boot KC segment ends past the address space"))?;
         let (from, to) = if name == "__TEXT_EXEC" {
-            kext_text_exec(kc, &h, (s.vmaddr, s.vmsize))?
+            kext_text_exec(kc, &h, (s.vmaddr, end))?
         } else {
-            (s.vmaddr, s.vmaddr + s.vmsize)
+            (s.vmaddr, end)
         };
         let mut used = used_end(kc, lo, &h, from, to)?;
         if name == "__TEXT" {
-            used = used.max(lo + 32 + sizeofcmds + LOAD_COMMAND_ROOM);
+            let commands = lo
+                .checked_add(32 + sizeofcmds + LOAD_COMMAND_ROOM)
+                .ok_or(bad(
+                    "the Boot KC's load commands end past the address space",
+                ))?;
+            used = used.max(commands);
         }
         free.push(Free {
             name,
@@ -419,17 +468,17 @@ pub fn inject(
                 .iter_mut()
                 .find(|f| f.name == name)
                 .ok_or(bad("no such segment"))?;
-            let mut va = f.next.next_multiple_of(PAGE_4K) + s.fileoff % PAGE_4K;
-            if va < f.next {
-                va += PAGE_4K;
-            }
             // Its contents, not the linker's whole pages: the tails are
             // smaller than a page, and a copy past them would overwrite what
             // follows.
-            let end = va + s.extent;
-            if end > f.end {
-                return Err(Error::Kext(ki.id.into(), no_room(name)));
-            }
+            let va = f
+                .next
+                .checked_next_multiple_of(PAGE_4K)
+                .and_then(|at| at.checked_add(s.fileoff % PAGE_4K));
+            let (va, end) = match va.and_then(|va| Some((va, va.checked_add(s.extent)?))) {
+                Some((va, end)) if end <= f.end => (va, end),
+                _ => return Err(Error::Kext(ki.id.into(), no_room(name))),
+            };
             f.next = end;
             p.segs.push(Seg {
                 fileoff: s.fileoff,
@@ -515,6 +564,7 @@ mod tests {
     /// leave page 1 without a chain; page 0's chain is 0x4010 -> 0x4020.
     fn collection() -> Vec<u8> {
         let mut kc = vec![0u8; 0x10000];
+        put(&mut kc, 0, &0xfeed_facfu32.to_le_bytes());
         put(&mut kc, 16, &2u32.to_le_bytes());
         put(&mut kc, 20, &(72u32 + 16).to_le_bytes());
         // LC_SEGMENT_64 __DATA
@@ -583,6 +633,45 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_slot_before_its_segments_chained_fixup_pages() {
+        // The table says the segment's pages start past the slot, which its
+        // load command puts in the segment: an error, not a wrapped page.
+        let mut kc = collection();
+        put(&mut kc, 0xc028 + 8, &0x6000u64.to_le_bytes());
+        assert_eq!(
+            join_chains(&mut kc, vec![(0x4100, 0x444)]),
+            Err(Error::BootKc(
+                "a kext slot is outside its segment's chained-fixup pages"
+            ))
+        );
+    }
+
+    #[test]
+    fn refuses_a_members_load_commands_that_overrun() {
+        let truncated = "a fileset member's load commands are truncated";
+        // A segment that claims a section its command has no room for.
+        let mut kc = collection();
+        put(&mut kc, 32 + 64, &1u32.to_le_bytes());
+        assert_eq!(
+            member_segments(&kc, 0).err(),
+            Some(Error::BootKc(truncated))
+        );
+        // A command of size 0, which would be read again and again.
+        let mut kc = collection();
+        put(&mut kc, 16, &u32::MAX.to_le_bytes());
+        put(&mut kc, 36, &0u32.to_le_bytes());
+        assert_eq!(
+            member_segments(&kc, 0).err(),
+            Some(Error::BootKc(truncated))
+        );
+        // A member header past the collection.
+        assert_eq!(
+            member_segments(&kc, u64::MAX).err(),
+            Some(Error::BootKc(truncated))
+        );
+    }
+
+    #[test]
     fn adds_a_fileset_entry() {
         let mut kc = collection();
         add_fileset_entry(
@@ -609,7 +698,6 @@ mod tests {
     #[test]
     fn refuses_an_early_kext_whose_identifier_is_taken() {
         let mut kc = collection();
-        put(&mut kc, 0, &0xfeed_facfu32.to_le_bytes());
         add_fileset_entry(&mut kc, 0, "org.example.member", 0x9000).unwrap();
         let h = Header::parse(&kc).unwrap();
         let kext = |id| KextInput {
@@ -640,10 +728,115 @@ mod tests {
         );
     }
 
+    /// A segment of a test member: its name, address and size, and its one
+    /// section's address and size, if it has one.
+    type TestSeg<'a> = (&'a str, u64, u64, Option<(u64, u64)>);
+
+    /// Writes a fileset member's header at file offset `at` of `kc`, a
+    /// collection linked at 0, with these segments, and adds its fileset
+    /// entry as `id`.
+    fn member(kc: &mut [u8], id: &str, at: usize, segs: &[TestSeg<'_>]) {
+        let mut c = Vec::new();
+        for &(name, va, vs, sect) in segs {
+            let size = SEGMENT_SIZE + SECTION_SIZE * usize::from(sect.is_some());
+            let mut cmd = vec![0u8; size];
+            put(&mut cmd, 0, &LC_SEGMENT_64.to_le_bytes());
+            put(&mut cmd, 4, &(size as u32).to_le_bytes());
+            put(&mut cmd, 8, name.as_bytes());
+            put(&mut cmd, 24, &va.to_le_bytes());
+            put(&mut cmd, 32, &vs.to_le_bytes());
+            if let Some((addr, len)) = sect {
+                put(&mut cmd, 64, &1u32.to_le_bytes());
+                put(&mut cmd, SEGMENT_SIZE + 32, &addr.to_le_bytes());
+                put(&mut cmd, SEGMENT_SIZE + 40, &len.to_le_bytes());
+            }
+            c.extend(cmd);
+        }
+        put(kc, at, &0xfeed_facfu32.to_le_bytes());
+        put(kc, at + 16, &(segs.len() as u32).to_le_bytes());
+        put(kc, at + 20, &(c.len() as u32).to_le_bytes());
+        put(kc, at + 32, &c);
+        add_fileset_entry(kc, 0, id, at as u64).unwrap();
+    }
+
+    #[test]
+    fn measures_the_used_part_of_a_segment() {
+        let mut kc = collection();
+        // A member whose __DATA the linker rounded to 0x4000 bytes holds
+        // 0x123 bytes of sections, and a second segment has no sections.
+        member(
+            &mut kc,
+            "org.example.m",
+            0x200,
+            &[
+                ("__DATA", 0x4000, 0x4000, Some((0x4000, 0x123))),
+                ("__DATA_X", 0x8000, 0x800, None),
+            ],
+        );
+        let h = Header::parse(&kc).unwrap();
+        // Its sections end it, not its size; a segment with none ends at its
+        // size.
+        assert_eq!(used_end(&kc, 0, &h, 0x4000, 0xc000), Ok(0x8800));
+        assert_eq!(used_end(&kc, 0, &h, 0x4000, 0x8000), Ok(0x4123));
+        // A byte that isn't zero past them is used too.
+        put(&mut kc, 0x6000, &[1]);
+        assert_eq!(used_end(&kc, 0, &h, 0x4000, 0x8000), Ok(0x6001));
+        // A range past the collection is an error.
+        assert!(used_end(&kc, 0, &h, 0x4000, 0x20000).is_err());
+    }
+
+    #[test]
+    fn finds_where_kext_code_may_go() {
+        // The kernel's code at the segment's start: the kexts' follows its
+        // __LAST.
+        let mut kc = collection();
+        member(
+            &mut kc,
+            "com.apple.kernel",
+            0x200,
+            &[
+                ("__TEXT_EXEC", 0x4000, 0x2000, None),
+                ("__LAST", 0x6000, 0x1000, None),
+            ],
+        );
+        let h = Header::parse(&kc).unwrap();
+        assert_eq!(
+            kext_text_exec(&kc, &h, (0x4000, 0xc000)),
+            Ok((0x7000, 0xc000))
+        );
+        // The kernel's code after the kexts', as on macOS 26: the kexts' is
+        // what comes before it.
+        let mut kc = collection();
+        member(
+            &mut kc,
+            "com.apple.kernel",
+            0x200,
+            &[
+                ("__TEXT_EXEC", 0x8000, 0x3000, None),
+                ("__LAST", 0xb000, 0x1000, None),
+            ],
+        );
+        let h = Header::parse(&kc).unwrap();
+        assert_eq!(
+            kext_text_exec(&kc, &h, (0x4000, 0xc000)),
+            Ok((0x4000, 0x8000))
+        );
+        // A collection without a kernel.
+        let kc = collection();
+        let h = Header::parse(&kc).unwrap();
+        assert_eq!(
+            kext_text_exec(&kc, &h, (0x4000, 0xc000)),
+            Err(Error::BootKc("the Boot KC has no com.apple.kernel"))
+        );
+    }
+
     #[test]
     fn finds_a_members_segment() {
         let kc = collection();
-        assert_eq!(member_segment(&kc, 0, "__DATA"), Some((0x4000, 0x8000)));
-        assert_eq!(member_segment(&kc, 0, "__TEXT"), None);
+        assert_eq!(
+            member_segment(&kc, 0, "__DATA").unwrap(),
+            Some((0x4000, 0x8000))
+        );
+        assert_eq!(member_segment(&kc, 0, "__TEXT").unwrap(), None);
     }
 }
