@@ -1,6 +1,6 @@
 //! Ambrosia's configuration: the bundle's `config.plist`, which names the
-//! kexts to add, the patches to apply and the graphics driver module to
-//! start.
+//! kexts to add, the patches to apply, the functions to redirect and the
+//! graphics driver module to start.
 //!
 //! ```text
 //! <dict>
@@ -25,6 +25,16 @@
 //!         <key>Expect</key>      <integer>1</integer> (optional; the boot
 //!                                                     stops unless this many
 //!                                                     matched)
+//!         <key>Enabled</key>     <true/>           (optional, default true)
+//!       </dict>
+//!     </array>
+//!     <key>Redirect</key>                         (optional)
+//!     <array>
+//!       <dict>
+//!         <key>Identifier</key>  <string>com.apple.kernel</string>
+//!         <key>Symbol</key>      <string>_function</string>
+//!         <key>To</key>          <string>_replacement</string> (a placed
+//!                                                     kext's export)
 //!         <key>Enabled</key>     <true/>           (optional, default true)
 //!       </dict>
 //!     </array>
