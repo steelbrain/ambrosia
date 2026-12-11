@@ -33,7 +33,12 @@
 //! not sign, which traps (FEAT_FPAC) when the kext starts.
 
 use crate::boot::{Error, KextError, insert_prelink, prelink_dict};
+use crate::bytes;
 use crate::kext::{self};
+use crate::macho::{
+    LC_DYLD_CHAINED_FIXUPS, LC_FILESET_ENTRY, LC_SEGMENT_64, LC_SYMTAB, LC_UUID, MH_FILESET,
+    MH_MAGIC_64,
+};
 use crate::place::{KMOD_INFO_FIELDS, KMOD_INFO_OUTSIDE, Placement, Seg, place_off, place_one};
 use crate::plist;
 use crate::tree::PlacedKext;
@@ -45,21 +50,15 @@ use alloc::vec::Vec;
 use core::fmt;
 
 const PAGE: u64 = 0x4000;
-const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
-const LC_UUID: u32 = 0x1b;
-const LC_FILESET_ENTRY: u32 = 0x8000_0035;
-const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
-const MH_FILESET: u32 = 12;
 
+/// Writes `v` at `at` in a buffer this module sized to hold it, so a write
+/// past its end is a mistake here, not in the input.
 fn put_u32(d: &mut [u8], at: usize, v: u32) {
-    d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    bytes::put_u32(d, at, v).expect("an AuxKC buffer holds the fields written to it");
 }
+/// As [`put_u32`].
 fn put_u64(d: &mut [u8], at: usize, v: u64) {
-    d[at..at + 8].copy_from_slice(&v.to_le_bytes());
-}
-fn get_u32(d: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(d[at..at + 4].try_into().unwrap())
+    bytes::put_u64(d, at, v).expect("an AuxKC buffer holds the fields written to it");
 }
 /// `n` rounded up to whole pages, or `None` on overflow.
 fn page_up(n: u64) -> Option<u64> {
@@ -677,11 +676,18 @@ pub fn build<'a>(
     let mut new = vec![0u8; total as usize];
 
     // Collection mach header, in __TEXT's first page. cputype/cpusubtype come
-    // from the first kext (all the kexts are arm64e).
+    // from the first kext (all the kexts are arm64e), whose header
+    // `Kext::parse` has read them from.
     let exe0 = placed[0].exe;
-    put_u32(&mut new, 0, 0xfeed_facf); // MH_MAGIC_64
-    put_u32(&mut new, 4, get_u32(exe0, 4)); // cputype (arm64)
-    put_u32(&mut new, 8, get_u32(exe0, 8)); // cpusubtype (arm64e)
+    put_u32(&mut new, 0, MH_MAGIC_64);
+    for at in [4, 8] {
+        // cputype (arm64), cpusubtype (arm64e)
+        let v = bytes::u32_at(exe0, at).ok_or(kext_error(
+            placed[0].id,
+            KextError::Exe(kext::Error::Truncated),
+        ))?;
+        put_u32(&mut new, at, v);
+    }
     put_u32(&mut new, 12, MH_FILESET);
 
     // Lay out the load commands.
@@ -934,7 +940,7 @@ mod tests {
         let total = (le_off + le_size) as usize;
         let mut d = vec![0u8; total];
 
-        put_u32(&mut d, 0, 0xfeed_facf); // MH_MAGIC_64
+        put_u32(&mut d, 0, MH_MAGIC_64);
         put_u32(&mut d, 4, 0x0100_000c); // cputype arm64
         put_u32(&mut d, 8, 0x8000_0002); // cpusubtype arm64e
         put_u32(&mut d, 12, 11); // MH_KEXT_BUNDLE

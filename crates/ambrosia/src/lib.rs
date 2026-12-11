@@ -18,6 +18,7 @@ pub mod block;
 pub mod boot;
 pub mod bootargs;
 pub mod bundle;
+mod bytes;
 pub mod config;
 pub mod console;
 pub mod der;

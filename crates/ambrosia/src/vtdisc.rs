@@ -131,7 +131,7 @@ pub fn export(
             .ok_or_else(|| Error::Unmapped(symbol.clone()))? as usize;
         let nwords = ((end - va) / 8) as usize;
         let mut words: Vec<u64> = (0..nwords)
-            .map(|i| u64le(kc, base_off.saturating_add(i * 8)))
+            .map(|i| crate::bytes::u64_at(kc, base_off.saturating_add(i * 8)))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| Error::Unmapped(symbol.clone()))?;
         while words.last() == Some(&0) {
@@ -173,23 +173,13 @@ pub fn blob(t: &Table) -> Vec<u8> {
     b
 }
 
-/// The little-endian `u64` at `o` in `d`, or `None` past its end.
-fn u64le(d: &[u8], o: usize) -> Option<u64> {
-    d.get(o..)?.first_chunk().copied().map(u64::from_le_bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::string::String;
     use alloc::vec;
 
-    // Mach-O constants, kept private in macho.rs, mirrored here for the fixture.
-    const MH_MAGIC_64: u32 = 0xfeed_facf;
-    const MH_FILESET: u32 = 0xc;
-    const LC_SEGMENT_64: u32 = 0x19;
-    const LC_SYMTAB: u32 = 0x2;
-    const LC_FILESET_ENTRY: u32 = 0x8000_0035;
+    use crate::macho::{LC_FILESET_ENTRY, LC_SEGMENT_64, LC_SYMTAB, MH_FILESET, MH_MAGIC_64};
 
     fn seg(name: &str, vmaddr: u64, fileoff: u64, size: u64) -> Vec<u8> {
         let mut c = vec![];

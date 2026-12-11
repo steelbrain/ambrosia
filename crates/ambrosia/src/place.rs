@@ -12,23 +12,13 @@
 //! fixups, which [`crate::auxkc`] writes and the kernel applies.
 
 use crate::boot::KextError;
+use crate::bytes::{put_u32, put_u64, u32_at, u64_at};
 use crate::kext;
+use crate::macho::{
+    LC_CODE_SIGNATURE, LC_DATA_IN_CODE, LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE, LC_DYSYMTAB,
+    LC_FUNCTION_STARTS, LC_SEGMENT_64, LC_SEGMENT_SPLIT_INFO, LC_SYMTAB, MH_DYLIB_IN_CACHE,
+};
 use alloc::vec::Vec;
-
-/// `MH_DYLIB_IN_CACHE`: the Mach-O is part of a shared cache or kernel
-/// collection, so the kernel slides its segments in place instead of
-/// relocating it as a standalone image.
-const MH_DYLIB_IN_CACHE: u32 = 0x8000_0000;
-
-const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
-const LC_DYSYMTAB: u32 = 0xb;
-const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
-const LC_FUNCTION_STARTS: u32 = 0x26;
-const LC_DATA_IN_CODE: u32 = 0x29;
-const LC_SEGMENT_SPLIT_INFO: u32 = 0x1e;
-const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
-const LC_CODE_SIGNATURE: u32 = 0x1d;
 
 /// The offsets in the packed arm64e `kmod_info` of its `address` and `size`
 /// fields, which placing a kext writes, and the end of `size`.
@@ -54,21 +44,6 @@ pub(crate) const KMOD_INFO_OUTSIDE: KextError =
 const SEGMENT_OUTSIDE: KextError = KextError::Place(
     "a segment of it runs past the end of the executable or of its place in the Auxiliary KC",
 );
-
-fn get_u32(d: &[u8], at: usize) -> Option<u32> {
-    d.get(at..)?.first_chunk().copied().map(u32::from_le_bytes)
-}
-fn get_u64(d: &[u8], at: usize) -> Option<u64> {
-    d.get(at..)?.first_chunk().copied().map(u64::from_le_bytes)
-}
-fn put_u32(d: &mut [u8], at: usize, v: u32) -> Option<()> {
-    *d.get_mut(at..)?.first_chunk_mut()? = v.to_le_bytes();
-    Some(())
-}
-fn put_u64(d: &mut [u8], at: usize, v: u64) -> Option<()> {
-    *d.get_mut(at..)?.first_chunk_mut()? = v.to_le_bytes();
-    Some(())
-}
 
 /// The `len` bytes at `at` in `d`, if `d` holds them.
 fn span_mut(d: &mut [u8], at: u64, len: u64) -> Option<&mut [u8]> {
@@ -264,13 +239,13 @@ fn rewrite_sub_header(new: &mut [u8], p: &Placement) -> Result<(), KextError> {
     let h = span_mut(new, base, text.filesize).ok_or(SEGMENT_OUTSIDE)?;
     // Mark the Mach-O as already in the collection (MH_DYLIB_IN_CACHE), so the
     // kernel slides its segment addresses rather than relocating it.
-    let flags = get_u32(h, 24).ok_or(PAST_HEADER)?;
+    let flags = u32_at(h, 24).ok_or(PAST_HEADER)?;
     put_u32(h, 24, flags | MH_DYLIB_IN_CACHE).ok_or(PAST_HEADER)?;
-    let ncmds = get_u32(h, 16).ok_or(PAST_HEADER)?;
+    let ncmds = u32_at(h, 16).ok_or(PAST_HEADER)?;
     let mut at = 32usize;
     for _ in 0..ncmds {
-        let cmd = get_u32(h, at).ok_or(PAST_HEADER)?;
-        let size = get_u32(h, at + 4).ok_or(PAST_HEADER)? as usize;
+        let cmd = u32_at(h, at).ok_or(PAST_HEADER)?;
+        let size = u32_at(h, at + 4).ok_or(PAST_HEADER)? as usize;
         if size < 8 {
             return Err(SHORT);
         }
@@ -284,7 +259,7 @@ fn rewrite_sub_header(new: &mut [u8], p: &Placement) -> Result<(), KextError> {
                 // Match the segment to its placement by its original file
                 // offset; a segment we did not place (empty, or __LINKEDIT)
                 // collapses to the kext's base so it stays inside the extent.
-                let fileoff = get_u64(c, 40).ok_or(SHORT)?;
+                let fileoff = u64_at(c, 40).ok_or(SHORT)?;
                 let placed = p.segs.iter().find(|s| s.fileoff == fileoff);
                 let (pos, va) = placed.map_or((base, p.load_addr), |s| (s.pos, s.va));
                 put_u64(c, 24, va).ok_or(SHORT)?; // vmaddr (unslid; the kernel slides it)
@@ -293,10 +268,10 @@ fn rewrite_sub_header(new: &mut [u8], p: &Placement) -> Result<(), KextError> {
                     put_u64(c, 32, 0).ok_or(SHORT)?; // vmsize
                     put_u64(c, 48, 0).ok_or(SHORT)?; // filesize
                 }
-                let nsects = get_u32(c, 64).ok_or(SHORT)?;
+                let nsects = u32_at(c, 64).ok_or(SHORT)?;
                 for i in 0..nsects as usize {
                     let so = 72 + 80 * i;
-                    let secoff = get_u64(c, so + 32).ok_or(SHORT)?.wrapping_sub(fileoff);
+                    let secoff = u64_at(c, so + 32).ok_or(SHORT)?.wrapping_sub(fileoff);
                     // addr (unslid), and offset
                     put_u64(c, so + 32, va.wrapping_add(secoff)).ok_or(SHORT)?;
                     let offset = match placed {

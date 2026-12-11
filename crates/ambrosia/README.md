@@ -44,7 +44,9 @@ disk.
 - `der`: the DER that Image4 is encoded in.
 - `im4m`: Image4 manifests, whose properties go into the device tree.
 - `macho`: the kernel collection's `MH_FILESET` header, and its members'
-  symbols.
+  symbols. The Mach-O constants the other modules use are here.
+- `bytes`: little-endian integers at byte offsets, read and written with
+  a check against the slice's end.
 - `adt`: Apple's flattened device tree, parsed, edited and written out.
 - `tree`: fills the device tree template as iBoot does, with the
   `/chosen/ambrosia` handover.

@@ -1,7 +1,9 @@
 //! The kernel collection's Mach-O header: a 64-bit `MH_FILESET` whose
 //! segments the firmware places, and whose `LC_UNIXTHREAD` gives the
-//! kernel's entry point.
+//! kernel's entry point. The Mach-O constants every reader and writer in
+//! the crate uses are here, once.
 
+use crate::bytes;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -32,14 +34,31 @@ impl core::fmt::Display for Error {
     }
 }
 
-const MH_MAGIC_64: u32 = 0xfeed_facf;
+/// The magic number of a 64-bit little-endian Mach-O.
+pub(crate) const MH_MAGIC_64: u32 = 0xfeed_facf;
+/// `filetype` of a kext's executable.
+pub(crate) const MH_KEXT_BUNDLE: u32 = 11;
 /// `filetype` of a Mach-O that is a set of files, as a kernel collection is.
 pub const MH_FILESET: u32 = 12;
-const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
+/// `MH_DYLIB_IN_CACHE`: the Mach-O is part of a shared cache or kernel
+/// collection, so the kernel slides its segments in place instead of
+/// relocating it as a standalone image.
+pub(crate) const MH_DYLIB_IN_CACHE: u32 = 0x8000_0000;
+
+// Load commands, by their `cmd`.
+pub(crate) const LC_SYMTAB: u32 = 0x2;
 const LC_UNIXTHREAD: u32 = 0x5;
-const LC_UUID: u32 = 0x1b;
-const LC_FILESET_ENTRY: u32 = 0x8000_0035;
+pub(crate) const LC_DYSYMTAB: u32 = 0xb;
+pub(crate) const LC_SEGMENT_64: u32 = 0x19;
+pub(crate) const LC_UUID: u32 = 0x1b;
+pub(crate) const LC_CODE_SIGNATURE: u32 = 0x1d;
+pub(crate) const LC_SEGMENT_SPLIT_INFO: u32 = 0x1e;
+pub(crate) const LC_FUNCTION_STARTS: u32 = 0x26;
+pub(crate) const LC_DATA_IN_CODE: u32 = 0x29;
+pub(crate) const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
+pub(crate) const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
+pub(crate) const LC_FILESET_ENTRY: u32 = 0x8000_0035;
+
 const ARM_THREAD_STATE64: u32 = 6;
 
 /// An `LC_SEGMENT_64` load command: a span of the file mapped into memory.
@@ -107,19 +126,11 @@ pub struct Header {
 }
 
 fn u32_at(d: &[u8], at: usize) -> Result<u32, Error> {
-    let b = d
-        .get(at..)
-        .and_then(<[u8]>::first_chunk::<4>)
-        .ok_or(Error::Truncated)?;
-    Ok(u32::from_le_bytes(*b))
+    bytes::u32_at(d, at).ok_or(Error::Truncated)
 }
 
 fn u64_at(d: &[u8], at: usize) -> Result<u64, Error> {
-    let b = d
-        .get(at..)
-        .and_then(<[u8]>::first_chunk::<8>)
-        .ok_or(Error::Truncated)?;
-    Ok(u64::from_le_bytes(*b))
+    bytes::u64_at(d, at).ok_or(Error::Truncated)
 }
 
 fn cstr(d: &[u8]) -> String {

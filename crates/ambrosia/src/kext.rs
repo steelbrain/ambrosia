@@ -11,6 +11,12 @@
 //! `next` delta to the following fixup. Any other chained-fixup form is
 //! refused.
 
+use crate::bytes;
+use crate::macho::{
+    LC_CODE_SIGNATURE, LC_DATA_IN_CODE, LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE,
+    LC_FUNCTION_STARTS, LC_SEGMENT_64, LC_SEGMENT_SPLIT_INFO, LC_SYMTAB, MH_KEXT_BUNDLE,
+    MH_MAGIC_64,
+};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -266,17 +272,6 @@ pub struct Kext<'a> {
     symtab: (usize, usize, usize),
 }
 
-const MH_MAGIC_64: u32 = 0xfeed_facf;
-const MH_KEXT_BUNDLE: u32 = 11;
-const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
-const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
-const LC_FUNCTION_STARTS: u32 = 0x26;
-const LC_DATA_IN_CODE: u32 = 0x29;
-const LC_SEGMENT_SPLIT_INFO: u32 = 0x1e;
-const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
-const LC_CODE_SIGNATURE: u32 = 0x1d;
-
 /// The size of an `LC_SEGMENT_64` with no sections, and of each section.
 const SEGMENT_SIZE: u64 = 72;
 const SECTION_SIZE: u64 = 80;
@@ -299,21 +294,15 @@ fn least_size(cmd: u32) -> u64 {
     }
 }
 
-/// The `N` bytes at `at`, or `Truncated` if the file ends first.
-fn bytes_at<const N: usize>(d: &[u8], at: usize) -> Result<[u8; N], Error> {
-    d.get(at..)
-        .and_then(<[u8]>::first_chunk::<N>)
-        .copied()
-        .ok_or(Error::Truncated)
-}
+// The integer at `at`, or `Truncated` if the file ends first.
 fn u16_at(d: &[u8], at: usize) -> Result<u16, Error> {
-    bytes_at(d, at).map(u16::from_le_bytes)
+    bytes::u16_at(d, at).ok_or(Error::Truncated)
 }
 fn u32_at(d: &[u8], at: usize) -> Result<u32, Error> {
-    bytes_at(d, at).map(u32::from_le_bytes)
+    bytes::u32_at(d, at).ok_or(Error::Truncated)
 }
 fn u64_at(d: &[u8], at: usize) -> Result<u64, Error> {
-    bytes_at(d, at).map(u64::from_le_bytes)
+    bytes::u64_at(d, at).ok_or(Error::Truncated)
 }
 
 /// The NUL-terminated string at `at`, without its NUL.
