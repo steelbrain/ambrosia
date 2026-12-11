@@ -65,6 +65,9 @@ release's image is published with the release.
   info with no room for the kexts' entries, each have a line of their own.
   One line covered all of these
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+  A restore boot checks that its kernel collection ends below the bundle
+  before it unpacks it, as the installed boot does, where it unpacked it and
+  stopped later with the line for the ramdisk's end.
 - NVRAM that can't be used stops the boot with a line that says why: the
   template's `/product/util` `regions` are missing or list no NVRAM
   region, or the region has no valid bank, with the check each bank fails,

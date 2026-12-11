@@ -1037,6 +1037,17 @@ pub fn prepare_restore(
     }
     let kc_at = phys_base + tc_room + random(32) % ((BLOCK - tc_room) / PAGE) * PAGE;
     let tc_at = kc_at - tc_room;
+    let sepfw_at = kc_at
+        .checked_add(page_up(kc_size).ok_or(Error::Overflow("kernel collection size"))?)
+        .ok_or(Error::Overflow("kernel collection end"))?;
+    // The kernel's static memory must end below `limit` (checked in full
+    // below); the collection is unpacked first, so check it now.
+    if sepfw_at > limit {
+        return Err(Error::NoRoom(alloc::format!(
+            "the kernel collection ends at {sepfw_at:#x}, past {limit:#x}, where the kernel's \
+             static memory must end"
+        )));
+    }
     let kc = mem
         .bytes(kc_at, kc_size as usize)
         .ok_or(Error::NoMemory("the kernel collection"))?;
@@ -1100,10 +1111,6 @@ pub fn prepare_restore(
         le.0.checked_sub(first_rw)
             .ok_or(Error::Overflow("__LINKEDIT below the writable segments"))?;
     let (kc_rw_pa, kc_le_pa) = (pa(first_rw)?, pa(le.0)?);
-
-    let sepfw_at = kc_at
-        .checked_add(page_up(kc_size).ok_or(Error::Overflow("kernel collection size"))?)
-        .ok_or(Error::Overflow("kernel collection end"))?;
     let dt_at = sepfw_at + PAGE;
 
     // Measure the device tree, filled as it will be, so the trust cache can

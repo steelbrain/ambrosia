@@ -570,33 +570,103 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
     );
 }
 
+/// The restore boot's objects but NVRAM and the manifests, which it shares
+/// with the installed boot's.
+struct RestoreObjects {
+    kernelcache: Vec<u8>,
+    device_tree: Vec<u8>,
+    trust_cache: Vec<u8>,
+    ramdisk: Vec<u8>,
+}
+
+impl RestoreObjects {
+    fn new() -> RestoreObjects {
+        let rd: Vec<u8> = (0..0x10000u32).map(|i| (i * 7 % 251) as u8).collect();
+        RestoreObjects {
+            kernelcache: im4p(b"krnl", &kernel_collection()),
+            device_tree: im4p(b"dtre", &template()),
+            trust_cache: im4p(b"rtsc", &[0x55; 0x100]),
+            ramdisk: im4p(b"rdsk", &rd),
+        }
+    }
+
+    fn input<'a>(&'a self, o: &'a Objects) -> Input<'a> {
+        let parse = |d| crate::img4::parse_im4p(d).unwrap();
+        Input {
+            kernelcache: parse(&self.kernelcache),
+            device_tree: parse(&self.device_tree),
+            trust_cache: parse(&self.trust_cache),
+            ramdisk: parse(&self.ramdisk),
+            ramdisk_len: self.ramdisk.len(),
+            apticket: &o.manifest,
+            policy: &o.policy,
+            nonce: &[0x66; 32],
+            boot_args: "rd=md0 -restore",
+        }
+    }
+}
+
 /// The restore boot of the synthetic guest writes what it wrote when the
 /// digest was taken.
 #[test]
 fn restore_boot_writes_the_same_bytes() {
-    let o = Objects::new();
+    let (o, r) = (Objects::new(), RestoreObjects::new());
     let m = machine();
-    let kc = im4p(b"krnl", &kernel_collection());
-    let dt = im4p(b"dtre", &template());
-    let tc = im4p(b"rtsc", &[0x55; 0x100]);
-    let rd: Vec<u8> = (0..0x10000u32).map(|i| (i * 7 % 251) as u8).collect();
-    let rd = im4p(b"rdsk", &rd);
-    let input = Input {
-        kernelcache: crate::img4::parse_im4p(&kc).unwrap(),
-        device_tree: crate::img4::parse_im4p(&dt).unwrap(),
-        trust_cache: crate::img4::parse_im4p(&tc).unwrap(),
-        ramdisk: crate::img4::parse_im4p(&rd).unwrap(),
-        ramdisk_len: rd.len(),
-        apticket: &o.manifest,
-        policy: &o.policy,
-        nonce: &[0x66; 32],
-        boot_args: "rd=md0 -restore",
-    };
     let mut ram = Ram::new(&m);
-    let h = boot::prepare_restore(&m, &input, &o.nvram, &mut ram, LIMIT, &[9; 48], &mut |_| {})
-        .unwrap();
+    let h = boot::prepare_restore(
+        &m,
+        &r.input(&o),
+        &o.nvram,
+        &mut ram,
+        LIMIT,
+        &[9; 48],
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
         "b567933cc21119eabd2c255959bb1b1dbee745c394d8803b45dadaa1fa6be346965e5e5c74c5594df670d21da9882206"
     );
+}
+
+/// Both boots check that the kernel collection ends below the limit before
+/// they unpack it, and stop with a line that says where it ends.
+#[test]
+fn a_collection_past_the_limit_stops_both_boots_before_unpacking() {
+    let (o, r) = (Objects::new(), RestoreObjects::new());
+    let m = machine();
+    let limit = m.ram_base + 0x8000;
+    let past = |e: boot::Error| match e {
+        boot::Error::NoRoom(s) => {
+            s.starts_with("the kernel collection ends at ")
+                && s.ends_with(", past 0x100008000, where the kernel's static memory must end")
+        }
+        _ => false,
+    };
+    let mut ram = Ram::new(&m);
+    let e = boot::prepare(
+        &m,
+        &o.files(),
+        &Config::default(),
+        &mut ram,
+        limit,
+        &[7; 48],
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(past(e.clone()), "{e}");
+    let mut ram = Ram::new(&m);
+    let e = boot::prepare_restore(
+        &m,
+        &r.input(&o),
+        &o.nvram,
+        &mut ram,
+        limit,
+        &[9; 48],
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(past(e.clone()), "{e}");
+    // Nothing of the collection was unpacked.
+    assert!(ram.low.iter().all(|&b| b == 0));
 }
