@@ -419,6 +419,357 @@ fn trust_caches(modules: &[&[u8]]) -> Vec<u8> {
     v
 }
 
+/// The carveouts at the top of RAM, from the top down: the boot manifest,
+/// the LocalPolicy's and the SFR manifest, each 64-byte aligned, in one
+/// region; the panic log; then the framebuffer, where the kernel's memory
+/// ends.
+struct Carveouts {
+    /// The manifests' region, `(address, size)`.
+    manifests: (u64, u64),
+    /// The panic log's address; it is [`tree::PRAM_SIZE`] long.
+    pram: u64,
+    /// The framebuffer carveout, `(address, size)`.
+    vram: (u64, u64),
+}
+
+impl Carveouts {
+    /// The carveouts below `ram_end` for `manifests`.
+    fn new(ram_end: u64, manifests: &[&[u8]; 3]) -> Result<Carveouts, Error> {
+        let manifests_len = page_up(manifests.iter().map(|x| x.len() as u64 + 64).sum())
+            .ok_or(Error::Overflow("manifests region"))?;
+        let manifests_at = ram_end
+            .checked_sub(manifests_len)
+            .ok_or(Error::Overflow("manifests region below RAM end"))?;
+        let pram = manifests_at
+            .checked_sub(tree::PRAM_SIZE)
+            .ok_or(Error::Overflow("panic log below the manifests"))?;
+        let fb_len = page_up(FB_WIDTH * 4 * FB_HEIGHT).ok_or(Error::Overflow("framebuffer"))?;
+        let vram_at = pram
+            .checked_sub(fb_len)
+            .ok_or(Error::Overflow("framebuffer below the panic log"))?;
+        Ok(Carveouts {
+            manifests: (manifests_at, manifests_len),
+            pram,
+            vram: (vram_at, fb_len),
+        })
+    }
+
+    /// Writes `manifests`, 64-byte aligned in their region, and gives where
+    /// each one went.
+    fn write_manifests(
+        &self,
+        mem: &mut impl Memory,
+        manifests: &[&[u8]; 3],
+    ) -> Result<[(u64, u64); 3], Error> {
+        let mut man_at = self.manifests.0;
+        let mut ranges = [(0, 0); 3];
+        for (i, man) in manifests.iter().enumerate() {
+            write(mem, man_at, man, "the manifests")?;
+            ranges[i] = (man_at, man.len() as u64);
+            man_at = (man_at + man.len() as u64).next_multiple_of(64);
+        }
+        Ok(ranges)
+    }
+}
+
+/// The 64-bit value at byte `at` of the boot's seed.
+fn random(seed: &[u8; 48], at: usize) -> u64 {
+    u64::from_le_bytes(seed[at..at + 8].try_into().unwrap())
+}
+
+/// The kernel collection, placed, unpacked and slid.
+struct Collection {
+    /// Where RAM, and the kernel's memory, starts: `physBase`.
+    phys_base: u64,
+    /// The collection's physical address.
+    at: u64,
+    /// Its size, as its image gives it.
+    size: u64,
+    /// Its lowest address, as it is linked.
+    lo: u64,
+    /// Where its pages end: the SEPFW page's address.
+    end: u64,
+    /// The KASLR slide.
+    slide: u64,
+    /// Its slid virtual address.
+    virt: u64,
+    /// `virtBase`, the virtual address of `phys_base`.
+    virt_base: u64,
+}
+
+/// Where the kernel collection of `size` bytes goes: a random page in RAM's
+/// first 32 MiB, a block since RAM starts on one, with `below` bytes under it
+/// in the block for what rides there. It must end below `limit`, which is
+/// checked now because the collection is unpacked first. `too_much_below`
+/// says what takes the room when `below` leaves none. Gives the collection's
+/// address and the end of its pages.
+fn place_collection(
+    phys_base: u64,
+    below: u64,
+    size: u64,
+    limit: u64,
+    seed: &[u8; 48],
+    too_much_below: impl FnOnce() -> String,
+) -> Result<(u64, u64), Error> {
+    if below >= BLOCK {
+        return Err(Error::NoRoom(too_much_below()));
+    }
+    let at = phys_base + below + random(seed, 32) % ((BLOCK - below) / PAGE) * PAGE;
+    let end = at
+        .checked_add(page_up(size).ok_or(Error::Overflow("kernel collection size"))?)
+        .ok_or(Error::Overflow("kernel collection end"))?;
+    if end > limit {
+        return Err(Error::NoRoom(alloc::format!(
+            "the kernel collection ends at {end:#x}, past {limit:#x}, where the kernel's \
+             static memory must end"
+        )));
+    }
+    Ok((at, end))
+}
+
+/// Unpacks the kernel collection `image`, which errors name `name`, to `at`
+/// as `place_collection` placed it, reads its header and logs it as `label`,
+/// and gives the collection with the KASLR slide: one from 32 MiB to 512 MiB,
+/// of 16 KiB pages, that puts its virtual address where its physical one is
+/// in its 32 MiB block. Gives the collection's bytes too, for the passes over
+/// them.
+#[allow(clippy::too_many_arguments)]
+fn unpack_collection<'m>(
+    mem: &'m mut impl Memory,
+    phys_base: u64,
+    (at, end): (u64, u64),
+    image: &Payload<'_>,
+    name: &'static str,
+    label: &str,
+    seed: &[u8; 48],
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<(Collection, Header, &'m mut [u8]), Error> {
+    let size = image.size.ok_or(Error::Image(name, img4::Error::BadSize))? as u64;
+    let kc = mem
+        .bytes(at, size as usize)
+        .ok_or(Error::NoMemory("the kernel collection"))?;
+    image.unpack_into(kc).map_err(|e| Error::Image(name, e))?;
+    let h = Header::parse(kc).map_err(Error::Kernel)?;
+    let (lo, _) = h.vm_range();
+    log(format_args!(
+        "{label}: {} entries, {:#x} bytes at {:#x}",
+        h.entries.len(),
+        size,
+        at
+    ));
+    let slide = at.wrapping_sub(lo) % BLOCK + (1 + random(seed, 40) % 15) * BLOCK;
+    let virt = lo + slide;
+    let c = Collection {
+        phys_base,
+        at,
+        size,
+        lo,
+        end,
+        slide,
+        virt,
+        virt_base: virt - (at - phys_base),
+    };
+    Ok((c, h, kc))
+}
+
+/// Makes the PAC spins in the collection's executable segments `nop`s, and
+/// logs how many.
+fn pac_pass(
+    kc: &mut [u8],
+    c: &Collection,
+    h: &Header,
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<(), Error> {
+    let mut spins = 0;
+    for s in h.segments.iter().filter(|s| s.initprot & 4 != 0) {
+        spins += pac::skip_spins(segment_bytes(kc, c.lo, s, None)?);
+    }
+    log(format_args!("{spins} PAC spins made nops"));
+    Ok(())
+}
+
+/// The collection's entry and its parts, as the memory map gives them:
+/// read-only from its start up to the first writable segment, writable up to
+/// `__LINKEDIT`, then `__LINKEDIT`.
+struct Parts {
+    /// The entry point, at its link address.
+    entry: u64,
+    /// The entry point's physical address.
+    entry_pa: u64,
+    /// The read-only part, `(address, size)`.
+    ro: (u64, u64),
+    /// The writable part.
+    rw: (u64, u64),
+    /// `__LINKEDIT`.
+    le: (u64, u64),
+}
+
+impl Parts {
+    fn new(c: &Collection, h: &Header) -> Result<Parts, Error> {
+        let entry = h.entry.ok_or(Error::Kernel(macho::Error::NoEntry))?;
+        let entry_pa =
+            c.at.checked_add(
+                entry
+                    .checked_sub(c.lo)
+                    .ok_or(Error::Overflow("entry below the collection"))?,
+            )
+            .ok_or(Error::Overflow("entry above RAM"))?;
+        let first_rw = h
+            .segments
+            .iter()
+            .filter(|s| s.initprot & 2 != 0)
+            .map(|s| s.vmaddr)
+            .min()
+            .unwrap_or(c.lo);
+        let le = h
+            .segment("__LINKEDIT")
+            .map(|s| (s.vmaddr, s.vmsize))
+            .unwrap_or((c.lo.saturating_add(c.size), 0));
+        let pa = |va: u64| {
+            c.at.checked_add(
+                va.checked_sub(c.lo)
+                    .ok_or(Error::Overflow("address below the collection"))?,
+            )
+            .ok_or(Error::Overflow("address above RAM"))
+        };
+        let rw_size =
+            le.0.checked_sub(first_rw)
+                .ok_or(Error::Overflow("__LINKEDIT below the writable segments"))?;
+        Ok(Parts {
+            entry,
+            entry_pa,
+            ro: (c.at, first_rw - c.lo),
+            rw: (pa(first_rw)?, rw_size),
+            le: (pa(le.0)?, le.1),
+        })
+    }
+}
+
+/// The size, in whole pages, of the device tree `dt` as `fill` fills it,
+/// which the real fill must fit: the boot arguments follow the tree.
+fn measure_tree(
+    dt: &Node,
+    fill: impl FnOnce(&mut Node) -> Result<(), Error>,
+) -> Result<u64, Error> {
+    let mut sized = dt.clone();
+    fill(&mut sized)?;
+    page_up(sized.size() as u64).ok_or(Error::Overflow("device tree"))
+}
+
+/// The placement both boots fill the device tree from: the collection's
+/// parts, the carveouts, and where the tree, the trust caches, the boot
+/// arguments and the SEPFW page went. A boot with an Auxiliary KC or a
+/// ramdisk sets where it went.
+fn placement(
+    c: &Collection,
+    parts: &Parts,
+    carve: &Carveouts,
+    manifests: [(u64, u64); 3],
+    tree: (u64, u64),
+    trust_cache: (u64, u64),
+    args_at: u64,
+) -> Placement {
+    Placement {
+        device_tree: tree,
+        trust_cache,
+        boot_args: (args_at, PAGE),
+        sepfw: (c.end, 0x2000),
+        kc_ro: parts.ro,
+        kc_rw: parts.rw,
+        kc_le: parts.le,
+        kc_entry: parts.entry + c.slide,
+        kc_virt: c.virt,
+        manifest: manifests[0],
+        policy: manifests[1],
+        sfr_manifest: manifests[2],
+        manifests_region: carve.manifests,
+        pram: (carve.pram, tree::PRAM_SIZE),
+        vram: carve.vram,
+        kernel_memory: (c.phys_base, carve.vram.0 - c.phys_base),
+        aux_kc: (0, 0),
+        ramdisk: (0, 0),
+    }
+}
+
+/// Writes the filled device tree `dt` where `at` puts it, then the trust
+/// caches `tc`, which errors name `tc_name`, and zeroes the SEPFW page, the
+/// framebuffer carveout and the panic log.
+fn write_tree_and_fills(
+    mem: &mut impl Memory,
+    dt: &Node,
+    at: &Placement,
+    tc: &[u8],
+    tc_name: &'static str,
+) -> Result<(), Error> {
+    let (dt_at, dt_len) = at.device_tree;
+    let dt_bytes = dt.serialize();
+    let dt_mem = mem
+        .bytes(dt_at, dt_len as usize)
+        .ok_or(Error::NoMemory("the device tree"))?;
+    dt_mem.fill(0);
+    dt_mem
+        .get_mut(..dt_bytes.len())
+        .ok_or(Error::Overflow("device tree larger than measured"))?
+        .copy_from_slice(&dt_bytes);
+
+    let tc_mem = mem
+        .bytes(at.trust_cache.0, at.trust_cache.1 as usize)
+        .ok_or(Error::NoMemory(tc_name))?;
+    tc_mem.fill(0);
+    tc_mem[..tc.len()].copy_from_slice(tc);
+    mem.bytes(at.sepfw.0, PAGE as usize)
+        .ok_or(Error::NoMemory("the SEPFW page"))?
+        .fill(0);
+    mem.bytes(at.vram.0, at.vram.1 as usize)
+        .ok_or(Error::NoMemory("the framebuffer carveout"))?
+        .fill(0);
+    mem.bytes(at.pram.0, at.pram.1 as usize)
+        .ok_or(Error::NoMemory("the panic log"))?
+        .fill(0);
+    Ok(())
+}
+
+/// Writes the boot arguments, with the kernel's command line, to their page,
+/// where `at` puts them, and logs the layout they give. Their memory ends at
+/// the framebuffer carveout, and the kernel's static memory at `top`.
+fn write_boot_args(
+    mem: &mut impl Memory,
+    m: &Machine,
+    c: &Collection,
+    at: &Placement,
+    top: u64,
+    command_line: &str,
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<(), Error> {
+    let (phys_base, virt_base) = (c.phys_base, c.virt_base);
+    let args = BootArgs {
+        virt_base,
+        phys_base,
+        mem_size: at.vram.0 - phys_base,
+        top_of_kernel_data: top,
+        video: video(m.display.as_ref(), at.vram.0),
+        machine_type: 0,
+        device_tree: virt_base + (at.device_tree.0 - phys_base),
+        device_tree_length: at.device_tree.1 as u32,
+        // All of RAM, the value /chosen/dram-size has (`populate` in
+        // tree.rs), which the kernel checks it against.
+        mem_size_actual: m.ram_size,
+    };
+    let args_mem = mem
+        .bytes(at.boot_args.0, PAGE as usize)
+        .ok_or(Error::NoMemory("the boot arguments"))?;
+    args_mem.fill(0);
+    args.write(
+        command_line,
+        (&mut args_mem[..bootargs::SIZE]).try_into().unwrap(),
+    );
+    log(format_args!(
+        "physBase {phys_base:#x} virtBase {virt_base:#x} top {top:#x} memSize {:#x} slide {:#x}",
+        args.mem_size, c.slide
+    ));
+    Ok(())
+}
+
 /// Places everything for the kernel, below `limit`, and gives the handoff.
 /// `config` gives the kernel's command line, the kexts to place and the
 /// patches to apply. `seed` is the entropy the kernel's random seed and the
@@ -476,18 +827,7 @@ pub fn prepare(
     // The carveouts at the top of RAM: the manifests, the panic log, then
     // the framebuffer. The kernel's memory ends below them.
     let manifests = [f.manifest, policy, f.sfr_manifest];
-    let manifests_len = page_up(manifests.iter().map(|x| x.len() as u64 + 64).sum())
-        .ok_or(Error::Overflow("manifests region"))?;
-    let manifests_at = ram_end
-        .checked_sub(manifests_len)
-        .ok_or(Error::Overflow("manifests region below RAM end"))?;
-    let pram_at = manifests_at
-        .checked_sub(tree::PRAM_SIZE)
-        .ok_or(Error::Overflow("panic log below the manifests"))?;
-    let fb_len = page_up(FB_WIDTH * 4 * FB_HEIGHT).ok_or(Error::Overflow("framebuffer"))?;
-    let vram_at = pram_at
-        .checked_sub(fb_len)
-        .ok_or(Error::Overflow("framebuffer below the panic log"))?;
+    let carve = Carveouts::new(ram_end, &manifests)?;
 
     let objects = Objects {
         volume_group: f.volume_group,
@@ -525,7 +865,6 @@ pub fn prepare(
     // first 32 MiB (a block, since RAM starts on one, as `check_ram_base`
     // made sure) that leaves room for the trust caches, and the slide (below)
     // matches it there.
-    let random = |at: usize| u64::from_le_bytes(seed[at..at + 8].try_into().unwrap());
     let phys_base = m.ram_base;
     // Every configured kext rides in one Auxiliary KC,
     // placed below the Boot KC so its lowest segment lies below the Boot KC's
@@ -549,50 +888,30 @@ pub fn prepare(
     let below = tc_room
         .checked_add(aux_reserve)
         .ok_or(Error::Overflow("reserve below the collection"))?;
-    if below >= BLOCK {
-        return Err(Error::NoRoom(alloc::format!(
+    let place = place_collection(phys_base, below, kc_size, limit, seed, || {
+        alloc::format!(
             "the trust caches and the Auxiliary KC take {below:#x} bytes, and the kernel \
              collection must start above them in the same 32 MiB block"
-        )));
-    }
-    let kc_at = phys_base + below + random(32) % ((BLOCK - below) / PAGE) * PAGE;
+        )
+    })?;
+    let (kc_at, sepfw_at) = place;
     let tc_at = kc_at - tc_room;
     let aux_at = tc_at - aux_reserve;
-    let sepfw_at = kc_at
-        .checked_add(page_up(kc_size).ok_or(Error::Overflow("kernel collection size"))?)
-        .ok_or(Error::Overflow("kernel collection end"))?;
-    // The kernel's static memory must end below `limit` (checked in full
-    // below); the collection is unpacked first, so check it now.
-    if sepfw_at > limit {
-        return Err(Error::NoRoom(alloc::format!(
-            "the kernel collection ends at {sepfw_at:#x}, past {limit:#x}, where the kernel's \
-             static memory must end"
-        )));
-    }
     let dt_at = sepfw_at + PAGE;
 
-    // The kernel collection, unpacked where it runs.
-    let kc = mem
-        .bytes(kc_at, kc_size as usize)
-        .ok_or(Error::NoMemory("the kernel collection"))?;
-    kernel
-        .unpack_into(kc)
-        .map_err(|e| Error::Image("kernelcache", e))?;
-    let h = Header::parse(kc).map_err(Error::Kernel)?;
-    let (lo, _) = h.vm_range();
-    log(format_args!(
-        "kernel collection: {} entries, {:#x} bytes at {:#x}",
-        h.entries.len(),
-        kc_size,
-        kc_at
-    ));
-
-    // KASLR: a slide from 32 MiB to 512 MiB, of 16 KiB pages, that puts the
-    // collection's virtual address where its physical one is in its block.
-    // Computed now because the AuxKC's load address depends on it.
-    let slide = kc_at.wrapping_sub(lo) % BLOCK + (1 + random(40) % 15) * BLOCK;
-    let kc_virt = lo + slide;
-    let virt_base = kc_virt - (kc_at - phys_base);
+    // The kernel collection, unpacked where it runs, and its slide, computed
+    // now because the AuxKC's load address depends on it.
+    let (c, h, kc) = unpack_collection(
+        mem,
+        phys_base,
+        place,
+        &kernel,
+        "kernelcache",
+        "kernel collection",
+        seed,
+        log,
+    )?;
+    let (lo, slide, virt_base) = (c.lo, c.slide, c.virt_base);
 
     // The donor vtable PAC discriminators to export (Kernel >
     // ExportVtableDiscriminators), read inline from the Boot KC's chained-fixup
@@ -627,40 +946,26 @@ pub fn prepare(
     // fill must fit, and the kernel's boot arguments follow it in memory. The
     // memory map names an AuxKC only when one is placed, so the placeholder
     // has one when the real fill will.
-    let mut sized = dt.clone();
+    let fill = |tree: &mut Node, at: &Placement, placed: &[PlacedKext<'_>]| {
+        tree::populate(tree, m, &objects, at, placed, &vtables, seed, false)
+            .map_err(Error::Populate)
+    };
     let placeholder = Placement {
         aux_kc: (0, aux_reserve),
         ..Placement::default()
     };
-    tree::populate(
-        &mut sized,
-        m,
-        &objects,
-        &placeholder,
-        &sizing_kexts,
-        &vtables,
-        seed,
-        false,
-    )
-    .map_err(Error::Populate)?;
-    let dt_len = page_up(sized.size() as u64).ok_or(Error::Overflow("device tree"))?;
-    drop(sized);
+    let dt_len = measure_tree(&dt, |t| fill(t, &placeholder, &sizing_kexts))?;
     let args_at = dt_at + dt_len;
     let top = args_at + PAGE;
-    if top > limit || top > vram_at {
+    if top > limit || top > carve.vram.0 {
         return Err(Error::NoRoom(alloc::format!(
             "the kernel's static memory, through the boot arguments, ends at {top:#x}, past \
              {:#x}",
-            limit.min(vram_at)
+            limit.min(carve.vram.0)
         )));
     }
 
-    // The PAC spins are in the collection's executable segments.
-    let mut spins = 0;
-    for s in h.segments.iter().filter(|s| s.initprot & 4 != 0) {
-        spins += pac::skip_spins(segment_bytes(kc, lo, s, None)?);
-    }
-    log(format_args!("{spins} PAC spins made nops"));
+    pac_pass(kc, &c, &h, log)?;
 
     // The configuration's patches, each over the segments of the entry it
     // names, but the __LINKEDIT they all share.
@@ -783,131 +1088,34 @@ pub fn prepare(
         write(mem, aux_at, aux, "the Auxiliary KC")?;
     }
 
-    let entry = h.entry.ok_or(Error::Kernel(macho::Error::NoEntry))?;
-    let entry_pa = kc_at
-        .checked_add(
-            entry
-                .checked_sub(lo)
-                .ok_or(Error::Overflow("entry below the collection"))?,
-        )
-        .ok_or(Error::Overflow("entry above RAM"))?;
-
-    // The kernel collection's parts, as the memory map gives them: read-only
-    // from its start up to the first writable segment, writable up to
-    // __LINKEDIT, then __LINKEDIT.
-    let first_rw = h
-        .segments
-        .iter()
-        .filter(|s| s.initprot & 2 != 0)
-        .map(|s| s.vmaddr)
-        .min()
-        .unwrap_or(lo);
-    let le = h
-        .segment("__LINKEDIT")
-        .map(|s| (s.vmaddr, s.vmsize))
-        .unwrap_or((lo.saturating_add(kc_size), 0));
-    let pa = |va: u64| {
-        kc_at
-            .checked_add(
-                va.checked_sub(lo)
-                    .ok_or(Error::Overflow("address below the collection"))?,
-            )
-            .ok_or(Error::Overflow("address above RAM"))
-    };
-    let kc_rw_size =
-        le.0.checked_sub(first_rw)
-            .ok_or(Error::Overflow("__LINKEDIT below the writable segments"))?;
-    let (kc_rw_pa, kc_le_pa) = (pa(first_rw)?, pa(le.0)?);
-
-    // The manifests, 64-byte aligned in their carveout.
-    let mut man_at = manifests_at;
-    let mut man_ranges = [(0, 0); 3];
-    for (i, man) in manifests.iter().enumerate() {
-        write(mem, man_at, man, "the manifests")?;
-        man_ranges[i] = (man_at, man.len() as u64);
-        man_at = (man_at + man.len() as u64).next_multiple_of(64);
-    }
-
+    let parts = Parts::new(&c, &h)?;
+    let man_ranges = carve.write_manifests(mem, &manifests)?;
     let at = Placement {
-        device_tree: (dt_at, dt_len),
-        trust_cache: (tc_at, tc_room),
-        boot_args: (args_at, PAGE),
-        sepfw: (sepfw_at, 0x2000),
-        kc_ro: (kc_at, first_rw - lo),
-        kc_rw: (kc_rw_pa, kc_rw_size),
-        kc_le: (kc_le_pa, le.1),
-        kc_entry: entry + slide,
-        kc_virt,
-        manifest: man_ranges[0],
-        policy: man_ranges[1],
-        sfr_manifest: man_ranges[2],
-        manifests_region: (manifests_at, manifests_len),
-        pram: (pram_at, tree::PRAM_SIZE),
-        vram: (vram_at, fb_len),
-        kernel_memory: (phys_base, vram_at - phys_base),
         aux_kc: match &aux_image {
             Some(aux) => (aux_at, aux.len() as u64),
             None => (0, 0),
         },
-        ramdisk: (0, 0),
+        ..placement(
+            &c,
+            &parts,
+            &carve,
+            man_ranges,
+            (dt_at, dt_len),
+            (tc_at, tc_room),
+            args_at,
+        )
     };
-    tree::populate(&mut dt, m, &objects, &at, &placed, &vtables, seed, false)
-        .map_err(Error::Populate)?;
-    let dt_bytes = dt.serialize();
-    let dt_mem = mem
-        .bytes(dt_at, dt_len as usize)
-        .ok_or(Error::NoMemory("the device tree"))?;
-    dt_mem.fill(0);
-    dt_mem
-        .get_mut(..dt_bytes.len())
-        .ok_or(Error::Overflow("device tree larger than measured"))?
-        .copy_from_slice(&dt_bytes);
-
-    let tc_mem = mem
-        .bytes(tc_at, at.trust_cache.1 as usize)
-        .ok_or(Error::NoMemory("the trust caches"))?;
-    tc_mem.fill(0);
-    tc_mem[..tc.len()].copy_from_slice(&tc);
-    mem.bytes(sepfw_at, PAGE as usize)
-        .ok_or(Error::NoMemory("the SEPFW page"))?
-        .fill(0);
-    mem.bytes(vram_at, fb_len as usize)
-        .ok_or(Error::NoMemory("the framebuffer carveout"))?
-        .fill(0);
-    mem.bytes(pram_at, tree::PRAM_SIZE as usize)
-        .ok_or(Error::NoMemory("the panic log"))?
-        .fill(0);
-
-    let args = BootArgs {
-        virt_base,
-        phys_base,
-        mem_size: vram_at - phys_base,
-        top_of_kernel_data: top,
-        video: video(m.display.as_ref(), vram_at),
-        machine_type: 0,
-        device_tree: virt_base + (dt_at - phys_base),
-        device_tree_length: dt_len as u32,
-        // All of RAM, the value /chosen/dram-size has (`populate` in
-        // tree.rs), which the kernel checks it against.
-        mem_size_actual: m.ram_size,
-    };
-    let args_mem = mem
-        .bytes(args_at, PAGE as usize)
-        .ok_or(Error::NoMemory("the boot arguments"))?;
-    args_mem.fill(0);
-    args.write(
-        &config.command_line,
-        (&mut args_mem[..bootargs::SIZE]).try_into().unwrap(),
-    );
-    log(format_args!(
-        "physBase {phys_base:#x} virtBase {virt_base:#x} top {top:#x} memSize {:#x} slide {slide:#x}",
-        args.mem_size
-    ));
+    fill(&mut dt, &at, &placed)?;
+    write_tree_and_fills(mem, &dt, &at, &tc, "the trust caches")?;
+    write_boot_args(mem, m, &c, &at, top, &config.command_line, log)?;
 
     Ok(Handoff {
-        entry: entry_pa,
+        entry: parts.entry_pa,
         boot_args: args_at,
-        written: [(phys_base, top - phys_base), (vram_at, ram_end - vram_at)],
+        written: [
+            (phys_base, top - phys_base),
+            (carve.vram.0, ram_end - carve.vram.0),
+        ],
     })
 }
 
@@ -1008,18 +1216,7 @@ pub fn prepare_restore(
     // The carveouts at the top of RAM: the manifests, the panic log, then the
     // framebuffer. The kernel's memory ends below them.
     let manifests = [input.apticket, policy, input.apticket];
-    let manifests_len = page_up(manifests.iter().map(|x| x.len() as u64 + 64).sum())
-        .ok_or(Error::Overflow("manifests region"))?;
-    let manifests_at = ram_end
-        .checked_sub(manifests_len)
-        .ok_or(Error::Overflow("manifests region below RAM end"))?;
-    let pram_at = manifests_at
-        .checked_sub(tree::PRAM_SIZE)
-        .ok_or(Error::Overflow("panic log below the manifests"))?;
-    let fb_len = page_up(FB_WIDTH * 4 * FB_HEIGHT).ok_or(Error::Overflow("framebuffer"))?;
-    let vram_at = pram_at
-        .checked_sub(fb_len)
-        .ok_or(Error::Overflow("framebuffer below the panic log"))?;
+    let carve = Carveouts::new(ram_end, &manifests)?;
 
     // The trust cache goes right below the collection, in its block, as the
     // installed system's does: the kernel panics on a trust cache above the
@@ -1027,104 +1224,43 @@ pub fn prepare_restore(
     // So the collection goes at a random page in RAM's first 32 MiB that
     // leaves room for the trust cache below it; a restore boot places no
     // Auxiliary KC, so nothing else rides below the collection.
-    let random = |at: usize| u64::from_le_bytes(seed[at..at + 8].try_into().unwrap());
     let tc_room = page_up(tc.len() as u64).ok_or(Error::Overflow("trust cache"))?;
-    if tc_room >= BLOCK {
-        return Err(Error::NoRoom(alloc::format!(
+    let place = place_collection(phys_base, tc_room, kc_size, limit, seed, || {
+        alloc::format!(
             "the trust cache takes {tc_room:#x} bytes, and the kernel collection must start \
              above it in the same 32 MiB block"
-        )));
-    }
-    let kc_at = phys_base + tc_room + random(32) % ((BLOCK - tc_room) / PAGE) * PAGE;
+        )
+    })?;
+    let (kc_at, sepfw_at) = place;
     let tc_at = kc_at - tc_room;
-    let sepfw_at = kc_at
-        .checked_add(page_up(kc_size).ok_or(Error::Overflow("kernel collection size"))?)
-        .ok_or(Error::Overflow("kernel collection end"))?;
-    // The kernel's static memory must end below `limit` (checked in full
-    // below); the collection is unpacked first, so check it now.
-    if sepfw_at > limit {
-        return Err(Error::NoRoom(alloc::format!(
-            "the kernel collection ends at {sepfw_at:#x}, past {limit:#x}, where the kernel's \
-             static memory must end"
-        )));
-    }
-    let kc = mem
-        .bytes(kc_at, kc_size as usize)
-        .ok_or(Error::NoMemory("the kernel collection"))?;
-    input
-        .kernelcache
-        .unpack_into(kc)
-        .map_err(|e| Error::Image("restore kernelcache", e))?;
-    let h = Header::parse(kc).map_err(Error::Kernel)?;
-    let (lo, _) = h.vm_range();
-    log(format_args!(
-        "restore kernel collection: {} entries, {:#x} bytes at {:#x}",
-        h.entries.len(),
-        kc_size,
-        kc_at
-    ));
-
-    // KASLR: a slide from 32 MiB to 512 MiB, of 16 KiB pages, that puts the
-    // collection's virtual address where its physical one is in its block.
-    let slide = kc_at.wrapping_sub(lo) % BLOCK + (1 + random(40) % 15) * BLOCK;
-    let kc_virt = lo + slide;
-    let virt_base = kc_virt - (kc_at - phys_base);
+    let (c, h, kc) = unpack_collection(
+        mem,
+        phys_base,
+        place,
+        &input.kernelcache,
+        "restore kernelcache",
+        "restore kernel collection",
+        seed,
+        log,
+    )?;
 
     // The PAC spins are in the collection's executable segments, as the
     // installed system's are.
-    let mut spins = 0;
-    for s in h.segments.iter().filter(|s| s.initprot & 4 != 0) {
-        spins += pac::skip_spins(segment_bytes(kc, lo, s, None)?);
-    }
-    log(format_args!("{spins} PAC spins made nops"));
-
-    let entry = h.entry.ok_or(Error::Kernel(macho::Error::NoEntry))?;
-    let entry_pa = kc_at
-        .checked_add(
-            entry
-                .checked_sub(lo)
-                .ok_or(Error::Overflow("entry below the collection"))?,
-        )
-        .ok_or(Error::Overflow("entry above RAM"))?;
-
-    // The kernel collection's parts, as the memory map gives them.
-    let first_rw = h
-        .segments
-        .iter()
-        .filter(|s| s.initprot & 2 != 0)
-        .map(|s| s.vmaddr)
-        .min()
-        .unwrap_or(lo);
-    let le = h
-        .segment("__LINKEDIT")
-        .map(|s| (s.vmaddr, s.vmsize))
-        .unwrap_or((lo.saturating_add(kc_size), 0));
-    let pa = |va: u64| {
-        kc_at
-            .checked_add(
-                va.checked_sub(lo)
-                    .ok_or(Error::Overflow("address below the collection"))?,
-            )
-            .ok_or(Error::Overflow("address above RAM"))
-    };
-    let kc_rw_size =
-        le.0.checked_sub(first_rw)
-            .ok_or(Error::Overflow("__LINKEDIT below the writable segments"))?;
-    let (kc_rw_pa, kc_le_pa) = (pa(first_rw)?, pa(le.0)?);
+    pac_pass(kc, &c, &h, log)?;
+    let parts = Parts::new(&c, &h)?;
     let dt_at = sepfw_at + PAGE;
 
     // Measure the device tree, filled as it will be, so the trust cache can
     // start exactly where it ends. The memory map names the ramdisk, so the
     // placeholder has a ramdisk for the size to match.
-    let mut sized = dt.clone();
+    let fill = |tree: &mut Node, at: &Placement| {
+        tree::populate(tree, m, &objects, at, &[], &[], seed, true).map_err(Error::Populate)
+    };
     let placeholder = Placement {
         ramdisk: (0, rd_size),
         ..Placement::default()
     };
-    tree::populate(&mut sized, m, &objects, &placeholder, &[], &[], seed, true)
-        .map_err(Error::Populate)?;
-    let dt_len = page_up(sized.size() as u64).ok_or(Error::Overflow("device tree"))?;
-    drop(sized);
+    let dt_len = measure_tree(&dt, |t| fill(t, &placeholder))?;
 
     // The boot arguments follow the device tree, then the ramdisk, below the
     // end of the kernel's data, which the kernel frees above.
@@ -1134,67 +1270,28 @@ pub fn prepare_restore(
     let top = rd_at
         .checked_add(rd_room)
         .ok_or(Error::Overflow("ramdisk end"))?;
-    if top > limit || top > vram_at {
+    if top > limit || top > carve.vram.0 {
         return Err(Error::NoRoom(alloc::format!(
             "the kernel's static memory, through the ramdisk, ends at {top:#x}, past {:#x}",
-            limit.min(vram_at)
+            limit.min(carve.vram.0)
         )));
     }
 
-    // The manifests, 64-byte aligned in their carveout.
-    let mut man_at = manifests_at;
-    let mut man_ranges = [(0, 0); 3];
-    for (i, man) in manifests.iter().enumerate() {
-        write(mem, man_at, man, "the manifests")?;
-        man_ranges[i] = (man_at, man.len() as u64);
-        man_at = (man_at + man.len() as u64).next_multiple_of(64);
-    }
-
+    let man_ranges = carve.write_manifests(mem, &manifests)?;
     let at = Placement {
-        device_tree: (dt_at, dt_len),
-        trust_cache: (tc_at, tc_room),
-        boot_args: (args_at, PAGE),
-        sepfw: (sepfw_at, 0x2000),
-        kc_ro: (kc_at, first_rw - lo),
-        kc_rw: (kc_rw_pa, kc_rw_size),
-        kc_le: (kc_le_pa, le.1),
-        kc_entry: entry + slide,
-        kc_virt,
-        manifest: man_ranges[0],
-        policy: man_ranges[1],
-        sfr_manifest: man_ranges[2],
-        manifests_region: (manifests_at, manifests_len),
-        pram: (pram_at, tree::PRAM_SIZE),
-        vram: (vram_at, fb_len),
-        kernel_memory: (phys_base, vram_at - phys_base),
-        aux_kc: (0, 0),
         ramdisk: (rd_at, rd_room),
+        ..placement(
+            &c,
+            &parts,
+            &carve,
+            man_ranges,
+            (dt_at, dt_len),
+            (tc_at, tc_room),
+            args_at,
+        )
     };
-    tree::populate(&mut dt, m, &objects, &at, &[], &[], seed, true).map_err(Error::Populate)?;
-    let dt_bytes = dt.serialize();
-    let dt_mem = mem
-        .bytes(dt_at, dt_len as usize)
-        .ok_or(Error::NoMemory("the device tree"))?;
-    dt_mem.fill(0);
-    dt_mem
-        .get_mut(..dt_bytes.len())
-        .ok_or(Error::Overflow("device tree larger than measured"))?
-        .copy_from_slice(&dt_bytes);
-
-    let tc_mem = mem
-        .bytes(tc_at, tc_room as usize)
-        .ok_or(Error::NoMemory("the trust cache"))?;
-    tc_mem.fill(0);
-    tc_mem[..tc.len()].copy_from_slice(&tc);
-    mem.bytes(sepfw_at, PAGE as usize)
-        .ok_or(Error::NoMemory("the SEPFW page"))?
-        .fill(0);
-    mem.bytes(vram_at, fb_len as usize)
-        .ok_or(Error::NoMemory("the framebuffer carveout"))?
-        .fill(0);
-    mem.bytes(pram_at, tree::PRAM_SIZE as usize)
-        .ok_or(Error::NoMemory("the panic log"))?
-        .fill(0);
+    fill(&mut dt, &at)?;
+    write_tree_and_fills(mem, &dt, &at, &tc, "the trust cache")?;
 
     // The ramdisk, unpacked where the kernel mounts it from.
     let rd_mem = mem
@@ -1208,34 +1305,15 @@ pub fn prepare_restore(
         "ramdisk {rd_size:#x} bytes at {rd_at:#x}, trust cache at {tc_at:#x}"
     ));
 
-    let args = BootArgs {
-        virt_base,
-        phys_base,
-        mem_size: vram_at - phys_base,
-        top_of_kernel_data: top,
-        video: video(m.display.as_ref(), vram_at),
-        machine_type: 0,
-        device_tree: virt_base + (dt_at - phys_base),
-        device_tree_length: dt_len as u32,
-        mem_size_actual: m.ram_size,
-    };
-    let args_mem = mem
-        .bytes(args_at, PAGE as usize)
-        .ok_or(Error::NoMemory("the boot arguments"))?;
-    args_mem.fill(0);
-    args.write(
-        input.boot_args,
-        (&mut args_mem[..bootargs::SIZE]).try_into().unwrap(),
-    );
-    log(format_args!(
-        "physBase {phys_base:#x} virtBase {virt_base:#x} top {top:#x} memSize {:#x} slide {slide:#x}",
-        args.mem_size
-    ));
+    write_boot_args(mem, m, &c, &at, top, input.boot_args, log)?;
 
     Ok(Handoff {
-        entry: entry_pa,
+        entry: parts.entry_pa,
         boot_args: args_at,
-        written: [(phys_base, top - phys_base), (vram_at, ram_end - vram_at)],
+        written: [
+            (phys_base, top - phys_base),
+            (carve.vram.0, ram_end - carve.vram.0),
+        ],
     })
 }
 
