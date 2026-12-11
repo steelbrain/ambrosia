@@ -57,7 +57,8 @@ Ambrosia reads a kext executable with these properties:
   the executable.
 - **The segments the linker writes for a kext.** `__TEXT` comes first, at
   file offset 0, and the others are `__TEXT_EXEC`, `__DATA_CONST`,
-  `__DATA` and `__LINKEDIT`.
+  `__DATA` and `__LINKEDIT`. Each but `__LINKEDIT` is at a file offset
+  equal to its address, on a 4 KiB boundary, as the linker puts it.
 
 [`build.sh`](../../examples/hello-kext/build.sh) builds the example this
 way, with the SDK's `Kernel.framework` headers:

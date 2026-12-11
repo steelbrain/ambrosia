@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 /// What can go wrong while parsing a kext.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Not a 64-bit little-endian Mach-O.
     BadMagic,
@@ -34,6 +34,32 @@ pub enum Error {
     /// A segment whose bytes run past the file, whose file size exceeds its
     /// memory size, or whose end is past the end of the address space.
     BadSegment,
+    /// A segment with contents, other than `__LINKEDIT`, whose file offset
+    /// is not its address. Placing the kext finds the segment a fixup's
+    /// offset falls in by file offset, while the fixups and the `adrp`s
+    /// count in addresses, so the two must agree.
+    FileOffset {
+        /// The segment's name.
+        segment: String,
+        /// Its file offset.
+        fileoff: u64,
+        /// Its address, from the kext's base.
+        vmaddr: u64,
+    },
+    /// A segment with contents, other than `__LINKEDIT`, whose address is
+    /// not on a 4 KiB boundary. The Auxiliary KC puts each segment on a
+    /// 16 KiB boundary and re-encodes only each `adrp`'s page, so the low 12
+    /// bits of every address in a segment must stay as they are.
+    Unaligned {
+        /// The segment's name.
+        segment: String,
+        /// Its address, from the kext's base.
+        vmaddr: u64,
+    },
+    /// A chained fixup's slot, at this offset from the kext's base, that is
+    /// not 4-byte aligned. The collection's chains count the distance from
+    /// one slot to the next in 4-byte strides.
+    UnalignedSlot(u64),
     /// A chained-fixup page start Ambrosia doesn't handle (multi-start).
     MultiStart,
     /// A chained-fixup form Ambrosia doesn't handle, which the message names.
@@ -65,6 +91,22 @@ impl fmt::Display for Error {
                 "a segment's contents run past the end of the executable or are larger than \
                  the segment, or the segment ends past the top of the address space",
             ),
+            Error::FileOffset {
+                segment,
+                fileoff,
+                vmaddr,
+            } => write!(
+                f,
+                "segment {segment} is at file offset {fileoff:#x} but address {vmaddr:#x}; \
+                 Ambrosia places only segments whose file offset is their address"
+            ),
+            Error::Unaligned { segment, vmaddr } => write!(
+                f,
+                "segment {segment} starts at {vmaddr:#x}, which is not on a 4 KiB boundary"
+            ),
+            Error::UnalignedSlot(at) => {
+                write!(f, "a chained fixup's slot at {at:#x} is not 4-byte aligned")
+            }
             Error::MultiStart => f.write_str(
                 "a page of the executable's chained fixups has more than one chain start",
             ),
@@ -264,6 +306,24 @@ impl<'a> Kext<'a> {
                     {
                         return Err(Error::BadSegment);
                     }
+                    // The segments placed, those with contents but
+                    // __LINKEDIT, are found by file offset and moved by
+                    // address, to 16 KiB boundaries.
+                    if s.filesize > 0 && s.name != "__LINKEDIT" {
+                        if s.fileoff != s.vmaddr {
+                            return Err(Error::FileOffset {
+                                segment: s.name,
+                                fileoff: s.fileoff,
+                                vmaddr: s.vmaddr,
+                            });
+                        }
+                        if !s.vmaddr.is_multiple_of(0x1000) {
+                            return Err(Error::Unaligned {
+                                segment: s.name,
+                                vmaddr: s.vmaddr,
+                            });
+                        }
+                    }
                     segments.push(s);
                 }
                 LC_DYLD_CHAINED_FIXUPS => {
@@ -427,6 +487,9 @@ fn parse_chained(
                 .checked_add(p as u64 * page_size + u64::from(start))
                 .ok_or(Error::Truncated)?;
             loop {
+                if !loc.is_multiple_of(4) {
+                    return Err(Error::UnalignedSlot(loc));
+                }
                 let raw = u64_at(d, loc as usize)?;
                 let auth = raw >> 63 & 1 != 0;
                 let bind = raw >> 62 & 1 != 0;
@@ -609,8 +672,10 @@ mod tests {
         // less than the 216 bytes of the header and load commands.
         d[32 + 48..32 + 56].copy_from_slice(&0xd0u64.to_le_bytes());
         assert_eq!(Kext::parse(&d).unwrap_err(), Error::HeaderOutside);
-        // No segment at file offset 0 at all: __TEXT moved to 0x1000.
+        // No segment at file offset 0 at all: __TEXT moved to 0x1000, in the
+        // file and in memory.
         let mut d = kext();
+        d[32 + 24..32 + 32].copy_from_slice(&0x1000u64.to_le_bytes());
         d[32 + 40..32 + 48].copy_from_slice(&0x1000u64.to_le_bytes());
         d[32 + 48..32 + 56].copy_from_slice(&0x3000u64.to_le_bytes());
         assert_eq!(Kext::parse(&d).unwrap_err(), Error::HeaderOutside);
@@ -618,6 +683,78 @@ mod tests {
         let mut d = kext();
         d[32 + 48..32 + 56].copy_from_slice(&0xd8u64.to_le_bytes());
         assert!(Kext::parse(&d).is_ok());
+    }
+
+    /// A placed segment whose file offset is not its address, or whose
+    /// address is not on a 4 KiB boundary, is refused, and so is a chain
+    /// slot that is not 4-byte aligned. `__LINKEDIT`, which isn't placed,
+    /// may be anywhere.
+    #[test]
+    fn refuses_a_layout_placing_would_move_wrongly() {
+        let put = |d: &mut [u8], at: usize, v: u64| d[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        // __TEXT's command is at 32 and __LINKEDIT's at 104; a segment's
+        // vmaddr is at +24, its vmsize at +32, fileoff +40, filesize +48.
+        let mut d = kext();
+        put(&mut d, 32 + 24, 0x1000);
+        assert_eq!(
+            Kext::parse(&d).unwrap_err(),
+            Error::FileOffset {
+                segment: "__TEXT".into(),
+                fileoff: 0,
+                vmaddr: 0x1000
+            }
+        );
+        // __LINKEDIT's address may differ from its file offset.
+        let mut d = kext();
+        put(&mut d, 104 + 24, 0x8000);
+        assert!(Kext::parse(&d).is_ok());
+        // __LINKEDIT renamed __DATA and moved to 0x2800 in the file and in
+        // memory, where it would be placed.
+        let mut d = kext();
+        d[104 + 8..104 + 24].copy_from_slice(b"__DATA\0\0\0\0\0\0\0\0\0\0");
+        for (o, v) in [(24, 0x2800), (32, 0x100), (40, 0x2800), (48, 0x100)] {
+            put(&mut d, 104 + o, v);
+        }
+        assert_eq!(
+            Kext::parse(&d).unwrap_err(),
+            Error::Unaligned {
+                segment: "__DATA".into(),
+                vmaddr: 0x2800
+            }
+        );
+        put(&mut d, 104 + 24, 0x3000);
+        put(&mut d, 104 + 40, 0x3000);
+        assert!(Kext::parse(&d).is_ok());
+        // The chain starting 2 bytes into its first slot.
+        let mut d = kext();
+        let start = LINKEDIT + 0x46;
+        d[start..start + 2].copy_from_slice(&(SLOTS as u16 + 2).to_le_bytes());
+        assert_eq!(
+            Kext::parse(&d).unwrap_err(),
+            Error::UnalignedSlot(SLOTS as u64 + 2)
+        );
+        assert_eq!(
+            Error::FileOffset {
+                segment: "__TEXT".into(),
+                fileoff: 0,
+                vmaddr: 0x1000
+            }
+            .to_string(),
+            "segment __TEXT is at file offset 0x0 but address 0x1000; Ambrosia places only \
+             segments whose file offset is their address"
+        );
+        assert_eq!(
+            Error::Unaligned {
+                segment: "__DATA".into(),
+                vmaddr: 0x2800
+            }
+            .to_string(),
+            "segment __DATA starts at 0x2800, which is not on a 4 KiB boundary"
+        );
+        assert_eq!(
+            Error::UnalignedSlot(0x1002).to_string(),
+            "a chained fixup's slot at 0x1002 is not 4-byte aligned"
+        );
     }
 
     /// A load command too short for what it holds is refused: an

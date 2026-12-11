@@ -697,6 +697,19 @@ fn kext_errors() {
         "{e:?}"
     );
 
+    let e = change("file-offset", |d| put64(d, 56, 0x1000)); // __TEXT's vmaddr
+    assert!(
+        matches!(&e, Error::Kext(_, kext::Error::FileOffset { segment, fileoff: 0, vmaddr: 0x1000 })
+            if segment == "__TEXT"),
+        "{e:?}"
+    );
+    assert_eq!(
+        e.to_string(),
+        "Kexts/A.kext/Contents/MacOS/K: segment __TEXT is at file offset 0x0 but address \
+         0x1000; the firmware finds a segment by its file offset and moves it by its address, \
+         so the two must be equal, as the static linker writes them"
+    );
+
     // One import, in DYLD_CHAINED_IMPORT_ADDEND's format.
     let e = change("import-addend", |d| {
         put32(d, LINKEDIT + 0x10, 1);

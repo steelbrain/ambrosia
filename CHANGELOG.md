@@ -41,6 +41,11 @@ release's image is published with the release.
   `the kernel collection's segment <name> is not within its unpacked bytes`,
   rather than skipping it
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+- A kext whose placed segment's file offset isn't its address, whose placed
+  segment isn't on a 4 KiB boundary, or whose chained fixup slot isn't
+  4-byte aligned stops the boot with a line that names the segment or
+  slot, rather than being placed at wrong addresses
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

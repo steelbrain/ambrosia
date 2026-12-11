@@ -290,6 +290,25 @@ impl fmt::Display for Error {
                          the segment"
                             .into()
                     }
+                    kext::Error::FileOffset {
+                        segment,
+                        fileoff,
+                        vmaddr,
+                    } => format!(
+                        "segment {segment} is at file offset {fileoff:#x} but address \
+                         {vmaddr:#x}; the firmware finds a segment by its file offset and moves \
+                         it by its address, so the two must be equal, as the static linker \
+                         writes them"
+                    ),
+                    kext::Error::Unaligned { segment, vmaddr } => format!(
+                        "segment {segment} starts at {vmaddr:#x}, not on a 4 KiB boundary; the \
+                         firmware moves each segment to a 16 KiB boundary and keeps the low 12 \
+                         bits of every address in it"
+                    ),
+                    kext::Error::UnalignedSlot(at) => format!(
+                        "a chained fixup's slot at {at:#x} is not 4-byte aligned; the firmware's \
+                         chains step from slot to slot in 4-byte strides"
+                    ),
                     kext::Error::MultiStart => {
                         "a page of its chained fixups has more than one chain start, which the \
                          firmware doesn't follow"

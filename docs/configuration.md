@@ -148,7 +148,9 @@ A kext's executable must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
 (linked with `-fixup_chains`) and a `_kmod_info` symbol. Its `__TEXT`
 segment must come first in the file, and its other segments with contents,
 but `__LINKEDIT`, must be `__TEXT_EXEC`, `__DATA_CONST`, `__OBJC_CONST` or
-`__DATA`.
+`__DATA`. Each of those segments must sit at a file offset equal to its
+address, on a 4 KiB boundary, and each chained fixup's slot must be 4-byte
+aligned, as the static linker lays a kext out.
 A kext built against the macOS SDK's Kernel.framework, with no KDK, can
 meet all of this. [Adding a kext](how-to/add-a-kext.md) walks through
 building one, and
@@ -173,6 +175,8 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
   - `a load command in the executable is too short for what it holds`
   - `the executable's header and load commands are not in a segment at file offset 0`
   - `a segment's contents run past the end of the executable or are larger than the segment, or the segment ends past the top of the address space`
+  - `segment <name> is at file offset <offset> but address <address>; Ambrosia places only segments whose file offset is their address`
+  - `segment <name> starts at <address>, which is not on a 4 KiB boundary`
   - `the executable has no chained fixups`
   - `the executable has no _kmod_info symbol`
 - The executable's chained fixups take a form Ambrosia doesn't read. It
@@ -180,6 +184,7 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
   `-fixup_chains`: 4-byte imports with plain names,
   `DYLD_CHAINED_PTR_ARM64E_KERNEL` pointers, and no addends.
   - `a page of the executable's chained fixups has more than one chain start`
+  - `a chained fixup's slot at <offset> is not 4-byte aligned`
   - `the executable's chained fixups have <form>, which Ambrosia doesn't read`
 - `it imports <symbol>, which neither the kernel collection nor the other kexts define`:
   an imported symbol that neither the kernel collection nor the other
