@@ -53,6 +53,10 @@ const ECAM: (u64, u64) = (0x4000_0000, 0x1000_0000);
 /// up to RAM, which starts at 4 GiB.
 const PCIE_WINDOW: (u64, u64) = (0x5000_0000, mmu::RAM_BASE - 0x5000_0000);
 
+/// vmapple's platform name, which iBoot writes to the device tree root's
+/// `platform-name`.
+const PLATFORM_NAME: &str = "vmapple2";
+
 /// Whether the machine has avp-rtc, the clock macOS keeps its offset to
 /// calendar time with, at 0x30240000: its ID register, at +0x40, reads
 /// 0xf001, the value on which iBoot keeps it in the device tree. A machine
@@ -239,6 +243,7 @@ extern "C" fn main() -> ! {
         model: cfg::model(),
         region: cfg::region(),
         soc_name: cfg::soc_name(),
+        platform_name: PLATFORM_NAME.into(),
         display: framebuffer,
         display_nodes: config.display_nodes.clone(),
         avp_rtc: avp_rtc(),
@@ -321,6 +326,7 @@ fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
         model: cfg::model(),
         region: cfg::region(),
         soc_name: cfg::soc_name(),
+        platform_name: PLATFORM_NAME.into(),
         display: None,
         display_nodes: alloc::vec::Vec::new(),
         avp_rtc: avp_rtc(),

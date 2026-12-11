@@ -40,6 +40,9 @@ pub struct Machine {
     pub region: String,
     /// The SoC's name, for `/product/product-soc-name`.
     pub soc_name: String,
+    /// The platform's name, which iBoot writes to the root's
+    /// `platform-name`.
+    pub platform_name: String,
     /// The display a graphics driver module set up, if any (`graphics.rs`),
     /// which the kernel's console takes over. It says how many displays the
     /// module's device drives.
@@ -466,7 +469,7 @@ pub fn populate(
     let boot_hash = sha384(o.manifest);
 
     fill_directives(tree, m)?;
-    tree.set("platform-name", &padded("vmapple2", 32));
+    tree.set("platform-name", &padded(&m.platform_name, 32));
 
     chosen(
         find(tree, "/chosen")?,
@@ -964,6 +967,7 @@ mod tests {
             model: "VM0001".into(),
             region: "D/A".into(),
             soc_name: "Apple M1 (Virtual)".into(),
+            platform_name: "vmapple2".into(),
             display: None,
             display_nodes: Vec::new(),
             avp_rtc: true,

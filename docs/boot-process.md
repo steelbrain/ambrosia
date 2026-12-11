@@ -416,7 +416,8 @@ are filled with the config block's serial number, model and region, and
 `zeroes/<len>` with zeroes. Any other, such as `macaddr/...`, is dropped,
 as iBoot drops one it has no value for.
 
-**The root.** `platform-name` is `vmapple2`.
+**The root.** `platform-name` is the machine's, `vmapple2`, which the
+firmware gives.
 
 **`/chosen`** gets:
 

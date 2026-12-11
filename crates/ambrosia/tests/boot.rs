@@ -55,6 +55,7 @@ fn prepares_a_guest() {
         model: "VM0001".into(),
         region: "D/A".into(),
         soc_name: "Apple M1 (Virtual)".into(),
+        platform_name: "vmapple2".into(),
         display: None,
         display_nodes: Vec::new(),
         avp_rtc: true,
