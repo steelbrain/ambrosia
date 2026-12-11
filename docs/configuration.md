@@ -154,7 +154,9 @@ identifier must be its own: one the Boot KC already has, or another kext
 under `Kernel` > `Add` has, stops the boot with
 `boot failed: kext <id>: the Boot KC already has an entry with its identifier`
 or `... another kext under Kernel.Add has its identifier`.
-It gets a fileset entry and a prelink dictionary like any Boot KC kext,
+A kext in the Auxiliary KC can import what an early kext exports, as it
+imports from the Boot KC's own kexts. It gets a fileset entry and a
+prelink dictionary like any Boot KC kext,
 so its personalities match as Apple's do, and its pointers are rebased
 and signed by the kernel's first pass over the collection's chained
 fixups ([the boot process](boot-process.md#placing-early-kexts)). [Adding a kext](how-to/add-a-kext.md) walks through

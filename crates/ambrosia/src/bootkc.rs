@@ -99,6 +99,16 @@ pub fn refuse_taken_ids(
     Ok(())
 }
 
+/// Adds the early kexts' `exports`, at their unslid addresses, to `symbols`,
+/// the Boot KC's, for the Auxiliary KC's kexts to bind against: placed in the
+/// Boot KC, they are bound to as its members are. A name the collection
+/// already defines keeps its definition.
+pub fn add_exports(symbols: &mut BTreeMap<String, u64>, exports: &BTreeMap<String, u64>) {
+    for (name, &va) in exports {
+        symbols.entry(name.clone()).or_insert(va);
+    }
+}
+
 /// A collection segment's span and where its free tail starts.
 struct Free {
     name: &'static str,

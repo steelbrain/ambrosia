@@ -656,10 +656,10 @@ pub fn prepare(
     // words for the kernel's deferred AuxKC loader to rebase and sign: a rebase
     // targets this collection by its zero-based offset, a bind the Boot KC by
     // the resolved symbol's offset from `lo`. The handover records where each
-    // kext landed. This is the last read of the Boot KC in `kc`, so the borrow
-    // ends here and the AuxKC can be written to RAM below.
+    // kext landed. The early kexts go in the Boot KC first, and the AuxKC's
+    // kexts bind to their exports as to any Boot KC member's.
     let aux_va = aux_at - phys_base + virt_base;
-    let symbols = if early_kexts.is_empty() && aux_kexts.is_empty() {
+    let mut symbols = if early_kexts.is_empty() && aux_kexts.is_empty() {
         BTreeMap::new()
     } else {
         Header::parse(kc)
@@ -674,6 +674,7 @@ pub fn prepare(
         crate::bootkc::refuse_taken_ids(&h, &early_kexts, &aux_kexts)?;
         crate::bootkc::inject(kc, lo, &early_kexts, &symbols, log)?
     };
+    crate::bootkc::add_exports(&mut symbols, &early_exports);
     let mut aux_exports: BTreeMap<String, u64> = BTreeMap::new();
     let (aux_image, mut placed): (Option<Vec<u8>>, Vec<PlacedKext<'_>>) = if aux_kexts.is_empty() {
         (None, Vec::new())

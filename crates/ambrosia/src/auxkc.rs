@@ -912,6 +912,30 @@ mod tests {
     /// Boot KC base), then against a sibling placed kext's exports (cacheLevel 3,
     /// the export's collection address), and errors when neither has it.
     #[test]
+    fn binds_to_an_early_kexts_export_at_level_0() {
+        // An Auxiliary KC kext importing a symbol an early kext exports: the
+        // export, unslid in the Boot KC, joins the Boot KC's symbols, so the
+        // bind is a level-0 offset from its base. A name the collection
+        // already defines keeps its definition.
+        let boot_lo = 0xffff_fe00_0700_0000;
+        let mut symbols = BTreeMap::new();
+        symbols.insert("_shared".to_string(), boot_lo + 0x40);
+        let mut early = BTreeMap::new();
+        early.insert("_early_export".to_string(), boot_lo + 0x9000);
+        early.insert("_shared".to_string(), boot_lo + 0xa000);
+        crate::bootkc::add_exports(&mut symbols, &early);
+        let siblings = BTreeMap::new();
+        assert_eq!(
+            bind_target("_early_export", &symbols, &siblings, boot_lo, KC_LEVEL_AUX),
+            Ok((0x9000, KC_LEVEL_BOOT))
+        );
+        assert_eq!(
+            bind_target("_shared", &symbols, &siblings, boot_lo, KC_LEVEL_AUX),
+            Ok((0x40, KC_LEVEL_BOOT))
+        );
+    }
+
+    #[test]
     fn bind_target_boot_then_sibling_exports() {
         let boot_lo = 0xffff_fe00_0700_0000;
         let mut symbols = BTreeMap::new();
