@@ -36,6 +36,7 @@ use crate::boot::{Error, KextError, insert_prelink, prelink_dict};
 use crate::kext::{self};
 use crate::place::{KMOD_INFO_FIELDS, KMOD_INFO_OUTSIDE, Placement, Seg, place_off, place_one};
 use crate::plist;
+use crate::tree::PlacedKext;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -498,6 +499,20 @@ struct Placed<'a> {
     p: Placement,
 }
 
+/// An Auxiliary KC [`build`] made: its bytes, where each kext landed in it,
+/// and the symbols the kexts export.
+pub struct Built<'a> {
+    /// The collection.
+    pub image: Vec<u8>,
+    /// Each kext, in the order given, at the slid address of its sub-header
+    /// and with the span of the segments placed for it: what the
+    /// `/chosen/ambrosia` handover records, and what its `kmod_info` says.
+    pub kexts: Vec<PlacedKext<'a>>,
+    /// Each kext's defined-external symbols, at their addresses in the
+    /// collection (offsets from its start).
+    pub exports: BTreeMap<String, u64>,
+}
+
 /// Builds a minimal AuxKC holding the given kexts (one or more). Each kext's
 /// mapped segments are laid out in turn at their own zero-based offsets, and it
 /// gets its own fileset entry and prelink dict; one chained-fixups table covers
@@ -505,33 +520,20 @@ struct Placed<'a> {
 ///
 /// An AuxKC is linked at base zero, and the kernel rebases it by the
 /// collection's load address. `slide` is that load address (the linear-map
-/// virtual address of the AuxKC, `aux_va`), which the log gives each kext's
-/// slid address from. `boot_lo` is the Boot KC's unslid base, from which a
+/// virtual address of the AuxKC, `aux_va`), which each placed kext's slid
+/// address is taken from. `boot_lo` is the Boot KC's unslid base, from which a
 /// bind's kernel-cache target offset is taken; `symbols` maps each kernel
 /// symbol to its unslid address. `boot_uuid` is the loaded Boot KC's
 /// `LC_UUID`, which the collection's `_BootKCID` carries. `log` takes a
 /// progress line.
-pub fn build(
-    kexts: &[KextInput<'_>],
+pub fn build<'a>(
+    kexts: &[KextInput<'a>],
     slide: u64,
     boot_lo: u64,
     boot_uuid: &[u8; 16],
     symbols: &BTreeMap<String, u64>,
     log: &mut dyn FnMut(fmt::Arguments<'_>),
-) -> Result<Vec<u8>, Error> {
-    build_with_exports(kexts, slide, boot_lo, boot_uuid, symbols, log).map(|(image, _)| image)
-}
-
-/// [`build`], also giving each placed kext's defined-external symbols at their
-/// addresses in the collection (offsets from its start).
-pub fn build_with_exports(
-    kexts: &[KextInput<'_>],
-    slide: u64,
-    boot_lo: u64,
-    boot_uuid: &[u8; 16],
-    symbols: &BTreeMap<String, u64>,
-    log: &mut dyn FnMut(fmt::Arguments<'_>),
-) -> Result<(Vec<u8>, BTreeMap<String, u64>), Error> {
+) -> Result<Built<'a>, Error> {
     if kexts.is_empty() {
         return Err(Error::Place("no kexts to place"));
     }
@@ -865,7 +867,19 @@ pub fn build_with_exports(
             pk.p.kmod_addr,
         ));
     }
-    Ok((new, exports))
+    let kexts = placed
+        .iter()
+        .map(|pk| PlacedKext {
+            id: pk.id,
+            base: pk.p.load_addr + slide,
+            size: pk.p.code_size,
+        })
+        .collect();
+    Ok(Built {
+        image: new,
+        kexts,
+        exports,
+    })
 }
 
 #[cfg(test)]
@@ -1032,7 +1046,7 @@ mod tests {
             &mut |_a| {},
         )
         .unwrap();
-        assert_eq!(size(&kexts).unwrap(), built.len() as u64);
+        assert_eq!(size(&kexts).unwrap(), built.image.len() as u64);
 
         // The reserve tracks the bss: a larger zerofill tail reserves more.
         let bigger_exe = synth_kext(0x8000);
@@ -1091,7 +1105,7 @@ mod tests {
                 info,
                 exe: &exe,
             }];
-            build(&kexts, 0, 0, &[0; 16], &BTreeMap::new(), &mut |_| {})
+            build(&kexts, 0, 0, &[0; 16], &BTreeMap::new(), &mut |_| {}).map(|b| b.image)
         };
         // Its fields end at +0xac, so the last place it fits is 0x8000 - 0xac.
         assert!(build_at(0x8000 - 0xac).is_ok());
@@ -1122,7 +1136,9 @@ mod tests {
                 info,
                 exe: &exe,
             }];
-            let e = build(&kexts, 0, 0, &[0; 16], &BTreeMap::new(), &mut |_| {}).unwrap_err();
+            let e = build(&kexts, 0, 0, &[0; 16], &BTreeMap::new(), &mut |_| {})
+                .map(|b| b.image)
+                .unwrap_err();
             assert_eq!(size(&kexts).unwrap_err(), e);
             e
         };
@@ -1186,7 +1202,8 @@ mod tests {
         let aux = build(&kexts, slide, boot_lo, &boot_uuid, &symbols, &mut |a| {
             std::eprintln!("{a}");
         })
-        .unwrap();
+        .unwrap()
+        .image;
         std::fs::write(&out, &aux).unwrap();
         std::eprintln!("wrote {} bytes to {out}", aux.len());
     }

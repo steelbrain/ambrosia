@@ -1026,45 +1026,18 @@ pub fn prepare(
             .map_err(Error::Kernel)?
             .all_symbols(kc)
             .map_err(Error::Kernel)?;
-        let (aux, exports) =
-            crate::auxkc::build_with_exports(&aux_kexts, aux_va, lo, &boot_uuid, &symbols, log)?;
-        aux_exports = exports;
-        // The handover: each placed kext's slid sub-header address and the span
-        // of its segments, read from the AuxKC's fileset entry. The kernel loads
-        // the AuxKC at aux_va, so a kext's runtime header is aux_va plus its
+        // Each kext's slid sub-header address and the span of its segments,
+        // for the handover, as the build placed them: the kernel loads the
+        // AuxKC at aux_va, so a kext's runtime header is aux_va plus its
         // base-zero sub-header address.
-        let ah = Header::parse(&aux).map_err(Error::Kernel)?;
-        let mut placed: Vec<PlacedKext<'_>> = Vec::with_capacity(aux_kexts.len());
-        for ki in &aux_kexts {
-            let missing = |what| Error::Kext(ki.id.into(), KextError::Place(what));
-            let e = ah
-                .entries
-                .iter()
-                .find(|e| e.id == ki.id)
-                .ok_or_else(|| missing("the Auxiliary KC has no fileset entry for it"))?;
-            let sub = Header::parse(aux.get(e.fileoff as usize..).unwrap_or(&[]))
-                .map_err(Error::Kernel)?;
-            let mut mapped = sub.segments.iter().filter(|s| s.vmsize > 0);
-            let first = mapped
-                .next()
-                .ok_or_else(|| missing("it has no segments in the Auxiliary KC"))?;
-            let (mut lo_va, mut hi_va) = (first.vmaddr, first.vmaddr + first.vmsize);
-            for s in mapped {
-                lo_va = lo_va.min(s.vmaddr);
-                hi_va = hi_va.max(s.vmaddr + s.vmsize);
-            }
-            placed.push(PlacedKext {
-                id: ki.id,
-                base: aux_va + e.vmaddr,
-                size: hi_va - lo_va,
-            });
-        }
+        let built = crate::auxkc::build(&aux_kexts, aux_va, lo, &boot_uuid, &symbols, log)?;
+        aux_exports = built.exports;
         log(format_args!(
             "AuxKC placed at phys {aux_at:#x}, virt {aux_va:#x}, {:#x} bytes, {} kext(s)",
-            aux.len(),
-            placed.len(),
+            built.image.len(),
+            built.kexts.len(),
         ));
-        (Some(aux), placed)
+        (Some(built.image), built.kexts)
     };
     // The configuration's redirects: each function's first instructions
     // become a jump to a placed kext's function at its runtime address, where
