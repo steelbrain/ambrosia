@@ -168,6 +168,27 @@ extern "C" fn main() -> ! {
     // SAFETY: called once, here, before the first allocation.
     unsafe { HEAP.init(plan.heap.0 as usize, plan.heap.1 as usize) };
 
+    // The machine, as the boot takes it. A graphics driver module fills in
+    // the display below; a restore boot has none.
+    let mut m = Machine {
+        ram_base,
+        ram_size: ram_end - ram_base,
+        pcie_window: PCIE_WINDOW,
+        cpus: cfg::nr_cpus(),
+        ecid: cfg::ecid(),
+        rnd: cfg::rnd(),
+        serial: cfg::serial(),
+        model: cfg::model(),
+        region: cfg::region(),
+        soc_name: cfg::soc_name(),
+        platform_name: PLATFORM_NAME.into(),
+        chip_id: CHIP_ID,
+        board_id: BOARD_ID,
+        display: None,
+        display_nodes: alloc::vec::Vec::new(),
+        avp_rtc: avp_rtc(),
+    };
+
     // The bundle's stretch of RAM, up to the heap. Nothing writes it while
     // the configuration borrows from it: the heap is above it, and `Ram`
     // refuses the boot any range in it.
@@ -192,7 +213,7 @@ extern "C" fn main() -> ! {
     // Apple's restored writes the guest's LocalPolicies. It carries no
     // configuration, so this diverges before the configuration path below.
     if let Some(bundle) = bundle.as_ref().filter(|b| restore::present(b)) {
-        restore_boot(bundle, plan);
+        restore_boot(bundle, plan, &m);
     }
 
     let config = match bundle.as_ref().map(|b| (Config::read(b), b.len)) {
@@ -237,24 +258,8 @@ extern "C" fn main() -> ! {
         );
     }
 
-    let m = Machine {
-        ram_base,
-        ram_size: ram_end - ram_base,
-        pcie_window: PCIE_WINDOW,
-        cpus: cfg::nr_cpus(),
-        ecid: cfg::ecid(),
-        rnd: cfg::rnd(),
-        serial: cfg::serial(),
-        model: cfg::model(),
-        region: cfg::region(),
-        soc_name: cfg::soc_name(),
-        platform_name: PLATFORM_NAME.into(),
-        chip_id: CHIP_ID,
-        board_id: BOARD_ID,
-        display: framebuffer,
-        display_nodes: config.display_nodes.clone(),
-        avp_rtc: avp_rtc(),
-    };
+    m.display = framebuffer;
+    m.display_nodes = config.display_nodes.clone();
 
     let found = match files::read_all(
         &mut bdif::Disk(bdif::Drive::Root),
@@ -303,8 +308,7 @@ extern "C" fn main() -> ! {
 /// Boots the installer's restore OS from a restore bundle. Ambrosia places the
 /// restore objects as iBEC would and enters the restore kernel; it reads no
 /// disk, applies no configuration, and never returns.
-fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
-    let (ram_base, ram_end) = plan.ram;
+fn restore_boot(bundle: &Bundle<'_>, plan: Plan, m: &Machine) -> ! {
     // The ramdisk's loader object, up to the end of RAM. Its IM4P header
     // bounds the payload, so the slice need only cover it.
     let (ramdisk_at, ramdisk_end) = plan.ramdisk;
@@ -322,24 +326,6 @@ fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
         }
     };
 
-    let m = Machine {
-        ram_base,
-        ram_size: ram_end - ram_base,
-        pcie_window: PCIE_WINDOW,
-        cpus: cfg::nr_cpus(),
-        ecid: cfg::ecid(),
-        rnd: cfg::rnd(),
-        serial: cfg::serial(),
-        model: cfg::model(),
-        region: cfg::region(),
-        soc_name: cfg::soc_name(),
-        platform_name: PLATFORM_NAME.into(),
-        chip_id: CHIP_ID,
-        board_id: BOARD_ID,
-        display: None,
-        display_nodes: alloc::vec::Vec::new(),
-        avp_rtc: avp_rtc(),
-    };
     // The guest's NVRAM, from the aux disk, which the restore device tree
     // locates. The restore kernel needs it, and it is the one disk a restore
     // boot reads.
@@ -362,7 +348,7 @@ fn restore_boot(bundle: &Bundle<'_>, plan: Plan) -> ! {
     keys::set(&boot::pac_keys(&seed));
     let mut logger = |a: core::fmt::Arguments<'_>| log!("{a}");
     let handoff = match boot::prepare_restore(
-        &m,
+        m,
         &input,
         &nvram,
         &mut ram,
