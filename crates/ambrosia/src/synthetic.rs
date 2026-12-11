@@ -501,12 +501,13 @@ fn info(id: &str) -> Vec<u8> {
 }
 
 /// The installed boot of the synthetic guest writes what it wrote when the
-/// digest was taken.
+/// digest was taken, and logs the same lines.
 #[test]
 fn installed_boot_writes_the_same_bytes() {
     let o = Objects::new();
     let m = machine();
     let mut ram = Ram::new(&m);
+    let mut log = Vec::new();
     let h = boot::prepare(
         &m,
         &o.files(),
@@ -514,17 +515,27 @@ fn installed_boot_writes_the_same_bytes() {
         &mut ram,
         LIMIT,
         &[7; 48],
-        &mut |_| {},
+        &mut |a| log.push(alloc::format!("{a}")),
     )
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
         "5df06d2bdfc4eb0b9c1ec08ef8b6bda45e17c3719ab4e3d419792d21992d3863ce692b860a66ba0c83ddf60904fd8953"
     );
+    assert_eq!(
+        log,
+        [
+            "NVRAM bank 1 of 2, generation 7",
+            "kernel collection: 1 entries, 0x14000 bytes at 0x10001c000",
+            "0 PAC spins made nops",
+            "physBase 0x100000000 virtBase 0xfffffe0020000000 top 0x100044000 \
+             memSize 0x1ffb38000 slide 0x19018000",
+        ]
+    );
 }
 
 /// The installed boot with two kexts, so an Auxiliary KC, writes what it
-/// wrote when the digest was taken.
+/// wrote when the digest was taken, and logs the same lines.
 #[test]
 fn installed_boot_with_kexts_writes_the_same_bytes() {
     use crate::kext::tests::{kext, with_data_in_code};
@@ -554,6 +565,7 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
         ..Config::default()
     };
     let mut ram = Ram::new(&m);
+    let mut log = Vec::new();
     let h = boot::prepare(
         &m,
         &o.files(),
@@ -561,12 +573,30 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
         &mut ram,
         LIMIT,
         &[7; 48],
-        &mut |_| {},
+        &mut |a| log.push(alloc::format!("{a}")),
     )
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
         "3f14bf520f2be089c08f2e25f2f75ec102ca3c49635f0fc096b5bec0422b0203d5fc356b08560698188c5de160e76dea"
+    );
+    assert_eq!(
+        log,
+        [
+            "NVRAM bank 1 of 2, generation 7",
+            "kernel collection: 1 entries, 0x14000 bytes at 0x100100000",
+            "0 PAC spins made nops",
+            "AuxKC: 98304 bytes, 2 kext(s), 8 fixups, \
+             BootKCID <data>WlpaWlpaWlpaWlpaWlpaWg==</data>",
+            "AuxKC: kext org.example.synthetic.one at 0x4000 (slid 0xfffffe00200e8000), \
+             code 0x4000, kmod 0x6000",
+            "AuxKC: kext org.example.synthetic.two at 0x8000 (slid 0xfffffe00200ec000), \
+             code 0x4000, kmod 0xa000",
+            "AuxKC placed at phys 0x1000e4000, virt 0xfffffe00200e4000, 0x18000 bytes, \
+             2 kext(s)",
+            "physBase 0x100000000 virtBase 0xfffffe0020000000 top 0x100128000 \
+             memSize 0x1ffb38000 slide 0x190fc000",
+        ]
     );
 }
 
@@ -607,12 +637,13 @@ impl RestoreObjects {
 }
 
 /// The restore boot of the synthetic guest writes what it wrote when the
-/// digest was taken.
+/// digest was taken, and logs the same lines.
 #[test]
 fn restore_boot_writes_the_same_bytes() {
     let (o, r) = (Objects::new(), RestoreObjects::new());
     let m = machine();
     let mut ram = Ram::new(&m);
+    let mut log = Vec::new();
     let h = boot::prepare_restore(
         &m,
         &r.input(&o),
@@ -620,12 +651,23 @@ fn restore_boot_writes_the_same_bytes() {
         &mut ram,
         LIMIT,
         &[9; 48],
-        &mut |_| {},
+        &mut |a| log.push(alloc::format!("{a}")),
     )
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
         "b567933cc21119eabd2c255959bb1b1dbee745c394d8803b45dadaa1fa6be346965e5e5c74c5594df670d21da9882206"
+    );
+    assert_eq!(
+        log,
+        [
+            "restore NVRAM: bank 1 of 2, generation 7",
+            "restore kernel collection: 1 entries, 0x14000 bytes at 0x100dd8000",
+            "0 PAC spins made nops",
+            "ramdisk 0x10000 bytes at 0x100e00000, trust cache at 0x100dd4000",
+            "physBase 0x100000000 virtBase 0xfffffe0022000000 top 0x100e10000 \
+             memSize 0x1ffb38000 slide 0x1bdd4000",
+        ]
     );
 }
 
@@ -655,6 +697,8 @@ fn a_collection_past_the_limit_stops_both_boots_before_unpacking() {
     )
     .unwrap_err();
     assert!(past(e.clone()), "{e}");
+    // Nothing of the collection was unpacked.
+    assert!(ram.low.iter().all(|&b| b == 0));
     let mut ram = Ram::new(&m);
     let e = boot::prepare_restore(
         &m,
