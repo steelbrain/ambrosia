@@ -521,13 +521,14 @@ fn no_valid_checkpoint_is_an_error() {
 #[test]
 fn block_count_past_the_partition_is_an_error() {
     let blocks = BLOCKS as u64;
-    // A sector short, the partition holds a block fewer than block 0's
+    // A sector short, the partition holds a block fewer than the latest
     // superblock gives.
     assert!(matches!(
         Container::open(Mem(image()), FIRST_LBA, SECTORS - 1),
         Err(Error::TooManyBlocks { blocks: b, partition: p }) if b == blocks && p == blocks - 1
     ));
-    // The latest checkpoint's superblock is checked too.
+    // The latest checkpoint's superblock gives more blocks than the
+    // partition holds, while block 0's copy gives no more.
     let mut disk = image();
     reseal(&mut disk, DESC, |b| {
         b[40..48].copy_from_slice(&(blocks + 1).to_le_bytes());
@@ -541,6 +542,23 @@ fn block_count_past_the_partition_is_an_error() {
         Container::open(Mem(image()), FIRST_LBA, 7),
         Err(Error::OutOfRange { block: 0 })
     ));
+}
+
+/// Block 0's copy of the superblock can be older than the latest
+/// checkpoint's, as after the container shrank: a count of it past the
+/// partition is no error when the latest checkpoint's count fits.
+#[test]
+fn stale_block_count_in_block_0_is_no_error() {
+    let mut disk = image();
+    reseal(&mut disk, 0, |b| {
+        b[40..48].copy_from_slice(&(BLOCKS as u64 + 100).to_le_bytes());
+    });
+    let mut c = Container::open(Mem(disk), FIRST_LBA, SECTORS).unwrap();
+    assert_eq!(c.xid(), XID);
+    // The container reads as it does with block 0 in step.
+    let mut vol = c.volume(0).unwrap();
+    let file = vol.stat(FILE).unwrap();
+    assert_eq!(vol.read(&file).unwrap(), file_data());
 }
 
 #[test]

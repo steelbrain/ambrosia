@@ -78,10 +78,10 @@ pub enum Error<E> {
     BlockSize(u32),
     /// A superblock field is out of range.
     BadSuperblock(&'static str),
-    /// The superblock gives the container more blocks than its partition
-    /// holds.
+    /// The latest checkpoint's superblock gives the container more blocks
+    /// than its partition holds.
     TooManyBlocks {
-        /// The container's block count, as its superblock gives it.
+        /// The container's block count, as that superblock gives it.
         blocks: u64,
         /// How many whole blocks the partition holds.
         partition: u64,

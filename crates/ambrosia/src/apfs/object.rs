@@ -83,9 +83,17 @@ impl<D: BlockDevice> Disk<D> {
         self.block_count = self.partition_blocks();
     }
 
-    /// Sets the container's block count, from its superblock. A count of
-    /// more blocks than the partition holds is an error, so that no read
-    /// leaves the partition, whatever the superblock says.
+    /// Bounds reads by `block_count` blocks, from block 0's copy of the
+    /// superblock, or by the partition where it holds fewer. Block 0's copy
+    /// can be older than the latest checkpoint's, as after the container
+    /// shrank, so its count past the partition is no error.
+    pub fn bound_block_count(&mut self, block_count: u64) {
+        self.block_count = block_count.min(self.partition_blocks());
+    }
+
+    /// Sets the container's block count, from its latest superblock. A
+    /// count of more blocks than the partition holds is an error, so that no
+    /// read leaves the partition, whatever the superblock says.
     pub fn set_block_count(&mut self, block_count: u64) -> Result<(), Error<D::Error>> {
         let partition = self.partition_blocks();
         if block_count > partition {
