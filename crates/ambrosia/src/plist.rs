@@ -102,6 +102,11 @@ impl core::fmt::Display for Error {
 /// stack. A value an `IDREF` copies counts at the depth it is copied to.
 const MAX_DEPTH: usize = 64;
 
+/// How many times its own length a document's `IDREF`s may read again, in
+/// all. An `IDREF` parses the element it names again, markup, whitespace and
+/// comments included, which the copy budget, counting values, doesn't see.
+const MAX_REREAD: usize = 64;
+
 /// Parses a document, or a bare value, into its one value.
 pub fn parse(text: &[u8]) -> Result<Value, Error> {
     let mut p = Parser {
@@ -110,6 +115,7 @@ pub fn parse(text: &[u8]) -> Result<Value, Error> {
         ids: Vec::new(),
         replaying: false,
         copy_budget: text.len(),
+        reread_budget: text.len().saturating_mul(MAX_REREAD),
     };
     p.misc()?;
     let tag = p.open()?;
@@ -168,6 +174,11 @@ struct Parser<'a> {
     /// unfold into an exponentially large value. It starts at the
     /// document's length, which bounds what the document itself can hold.
     copy_budget: usize,
+    /// How many more bytes `IDREF`s may parse again, nested ones included:
+    /// each charges its element's length before parsing it, so the work of
+    /// copies is bounded by the document's length, whatever the elements
+    /// hold that is no value.
+    reread_budget: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -324,11 +335,15 @@ impl<'a> Parser<'a> {
         }
         if let Some(r) = tag.idref {
             let seen = self.ids.partition_point(|&(_, _, end)| end <= tag.at);
-            let &(_, start, _) = self.ids[..seen]
+            let &(_, start, end) = self.ids[..seen]
                 .iter()
                 .rev()
                 .find(|(id, ..)| *id == r)
                 .ok_or_else(|| self.err("IDREF to no ID"))?;
+            self.reread_budget = self
+                .reread_budget
+                .checked_sub(end - start)
+                .ok_or_else(|| self.err("IDREFs copy too much"))?;
             // The element is parsed again at this depth, where its copy
             // goes, so the depth limit applies to the copy. Its own IDREFs
             // are charged with it, once, at the outermost copy.
@@ -741,6 +756,55 @@ mod tests {
                 .what,
             "IDREF to no ID"
         );
+    }
+
+    /// A document whose element k holds two copies of element k-1, so that
+    /// each is twice as large as the one before it, stops with the copy
+    /// budget's error long before it ends, and having parsed no more than
+    /// the budget allows: it fails within its first dozen elements.
+    #[test]
+    fn doubling_copies_stop_within_the_budget() {
+        let mut doc = String::from(
+            r#"<array><string ID="0">x</string><array ID="1"><string IDREF="0"/><string IDREF="0"/></array>"#,
+        );
+        let mut starts = vec![0, 0];
+        for k in 2..60 {
+            starts.push(doc.len());
+            doc += &format!(
+                r#"<array ID="{k}"><array IDREF="{0}"/><array IDREF="{0}"/></array>"#,
+                k - 1
+            );
+        }
+        doc += "</array>";
+        let e = parse(doc.as_bytes()).unwrap_err();
+        assert_eq!(e.what, "IDREFs copy too much");
+        // The element the error is in.
+        let k = starts.iter().rposition(|&s| s <= e.at).unwrap();
+        assert!(k < 13, "stopped in element {k} of 60, at byte {}", e.at);
+    }
+
+    /// Copies of an element that is mostly comment cost the budget little,
+    /// since a comment is no value, but each copy reads the element again,
+    /// comment and all. Reading again is limited too, so a short document
+    /// that copies such an element many times, nested, stops in the element
+    /// that first copies it often.
+    #[test]
+    fn rereading_copies_stop_within_the_budget() {
+        let comment = "c".repeat(100_000);
+        let mut doc = format!(r#"<array><array ID="0"><!--{comment}--></array>"#);
+        let one = doc.len();
+        doc += r#"<array ID="1">"#;
+        doc += &r#"<array IDREF="0"/>"#.repeat(100);
+        doc += "</array>";
+        let two = doc.len();
+        doc += r#"<array ID="2">"#;
+        doc += &r#"<array IDREF="1"/>"#.repeat(10);
+        doc += "</array>";
+        doc += &r#"<array IDREF="2"/>"#.repeat(100);
+        doc += "</array>";
+        let e = parse(doc.as_bytes()).unwrap_err();
+        assert_eq!(e.what, "IDREFs copy too much");
+        assert!((one..two).contains(&e.at), "stopped at byte {}", e.at);
     }
 
     #[test]
