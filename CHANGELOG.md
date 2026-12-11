@@ -71,6 +71,13 @@ release's image is published with the release.
   entry's name lay past the command, stopped later with a line about the
   kernel collection, and any other was placed
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A kext whose executable has two segments with contents whose bytes
+  overlap in the file stops the boot with
+  `kext <id>: segments <name> and <name> overlap in the executable`, and
+  `ambrosia-bundle` refuses it. Such a kext was placed, each segment copied
+  from the shared bytes, and where two started at one file offset the
+  handover gave the kext a size other than its segments' span
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - A kernel collection one of whose members has a `sizeofcmds` that runs
   past the end of the collection, load commands that run past its
   `sizeofcmds`, or an `LC_SYMTAB` too short for its fields stops a boot

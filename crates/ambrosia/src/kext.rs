@@ -50,6 +50,16 @@ pub enum Error {
     /// `LC_UNIXTHREAD`, an entry point, or an `LC_FILESET_ENTRY`, a member
     /// of a set of files. The static linker writes neither in a kext.
     NotKextCommand(&'static str),
+    /// Two segments with contents whose bytes overlap in the file, in file
+    /// order. Placing the kext copies each segment's bytes to a place of its
+    /// own and finds the segment an offset is in by file offset, so the
+    /// segments' file ranges must be apart.
+    Overlap {
+        /// The segment that starts first in the file.
+        first: String,
+        /// The one that starts in it.
+        second: String,
+    },
     /// The Mach-O header and load commands don't lie in the file bytes of a
     /// segment at file offset 0, from which placing the kext copies them.
     HeaderOutside,
@@ -126,6 +136,9 @@ impl fmt::Display for Error {
                 f,
                 "the executable has an {cmd} load command, which a kext doesn't have"
             ),
+            Error::Overlap { first, second } => {
+                write!(f, "segments {first} and {second} overlap in the executable")
+            }
             Error::HeaderOutside => f.write_str(
                 "the executable's header and load commands are not in a segment at file offset 0",
             ),
@@ -441,6 +454,20 @@ impl<'a> Kext<'a> {
             return Err(Error::CommandsSize {
                 sizeofcmds,
                 commands,
+            });
+        }
+        // Each segment with contents is copied to a place of its own, and an
+        // offset is matched to one segment by file offset. The ranges are
+        // within the file, as checked above, so their ends don't overflow.
+        let mut with_contents: Vec<&Segment> = segments.iter().filter(|s| s.filesize > 0).collect();
+        with_contents.sort_by_key(|s| s.fileoff);
+        if let Some(w) = with_contents
+            .windows(2)
+            .find(|w| w[1].fileoff < w[0].fileoff + w[0].filesize)
+        {
+            return Err(Error::Overlap {
+                first: w[0].name.clone(),
+                second: w[1].name.clone(),
             });
         }
         // Placing the kext copies the segment at file offset 0, and rewrites
@@ -805,6 +832,36 @@ pub(crate) mod tests {
         }
     }
 
+    /// Two segments with contents whose bytes overlap in the file are refused
+    /// by name, and ones that only touch are not.
+    #[test]
+    fn segments_with_overlapping_contents_are_refused() {
+        // __LINKEDIT's file offset, in its command at 104, moved into
+        // __TEXT's 0x4000 bytes; the fixture has it right after them.
+        let mut d = kext();
+        d[144..152].copy_from_slice(&0x3ff8u64.to_le_bytes());
+        let e = Kext::parse(&d).map(|_| ()).unwrap_err();
+        assert_eq!(
+            e,
+            Error::Overlap {
+                first: "__TEXT".into(),
+                second: "__LINKEDIT".into(),
+            }
+        );
+        assert_eq!(
+            e.to_string(),
+            "segments __TEXT and __LINKEDIT overlap in the executable"
+        );
+        // A segment without contents at that offset is no overlap.
+        let mut d = kext();
+        d[144..152].copy_from_slice(&0x3ff8u64.to_le_bytes());
+        d[152..160].copy_from_slice(&0u64.to_le_bytes());
+        assert!(!matches!(
+            Kext::parse(&d).map(|_| ()),
+            Err(Error::Overlap { .. })
+        ));
+    }
+
     /// A header whose sizeofcmds isn't what the load commands take, smaller,
     /// larger, or past the end of the file, is refused with both sizes.
     #[test]
@@ -958,8 +1015,11 @@ pub(crate) mod tests {
                 vmaddr: 0x2800
             }
         );
-        put(&mut d, 104 + 24, 0x3000);
-        put(&mut d, 104 + 40, 0x3000);
+        // On a 4 KiB boundary after __TEXT's bytes, with its own 0x90 bytes
+        // at the end of the file, it is placed.
+        put(&mut d, 104 + 24, 0x4000);
+        put(&mut d, 104 + 40, 0x4000);
+        put(&mut d, 104 + 48, 0x90);
         assert!(Kext::parse(&d).is_ok());
         // The chain starting 2 bytes into its first slot.
         let mut d = kext();

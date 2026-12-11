@@ -300,6 +300,10 @@ impl fmt::Display for Error {
                     kext::Error::NotKextCommand(cmd) => format!(
                         "it has an {cmd} load command, which the static linker writes in no kext"
                     ),
+                    kext::Error::Overlap { first, second } => format!(
+                        "its segments {first} and {second} overlap in the file; the firmware \
+                         copies each segment's bytes to a place of its own"
+                    ),
                     kext::Error::HeaderOutside => {
                         "its header and load commands are not in a segment at file offset 0, \
                          where the static linker puts them, at the start of __TEXT"
