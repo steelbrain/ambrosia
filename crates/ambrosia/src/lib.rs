@@ -36,6 +36,8 @@ pub mod plist;
 pub mod ram;
 pub mod restore;
 pub mod sha384;
+#[cfg(test)]
+mod synthetic;
 pub mod tree;
 pub mod vtdisc;
 

@@ -1,0 +1,602 @@
+//! A synthetic guest, for tests: every boot object the installed and the
+//! restore boots read, built in memory and none of them Apple's. The tests lay
+//! each boot out and pin a digest of every byte it writes to RAM, so a change
+//! meant to leave the layout as it is shows that it does: the kernel
+//! collection, the Auxiliary KC, the trust caches, the device tree, the boot
+//! arguments, the manifests and the carveouts.
+
+use crate::adt::{Node, Property};
+use crate::boot::{self, Files, Handoff, Memory};
+use crate::config::{Config, Kext};
+use crate::der;
+use crate::restore::Input;
+use crate::sha384::Sha384;
+use crate::tree::Machine;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// A DER element: `tag`, its length in the short or long form, then
+/// `contents`.
+fn tlv(tag: &[u8], contents: &[u8]) -> Vec<u8> {
+    let mut v = tag.to_vec();
+    if contents.len() < 0x80 {
+        v.push(contents.len() as u8);
+    } else {
+        let n = contents.len().to_be_bytes();
+        let n = &n[n.iter().position(|&b| b != 0).unwrap()..];
+        v.push(0x80 | n.len() as u8);
+        v.extend_from_slice(n);
+    }
+    v.extend_from_slice(contents);
+    v
+}
+
+/// The identifier of a constructed private element numbered `code`, as an
+/// IM4M tags its entries and properties.
+fn private(code: &[u8; 4]) -> Vec<u8> {
+    let n = u32::from_be_bytes(*code);
+    let mut v = vec![0xff];
+    for shift in [28, 21, 14, 7] {
+        v.push(0x80 | ((n >> shift) & 0x7f) as u8);
+    }
+    v.push((n & 0x7f) as u8);
+    v
+}
+
+fn named(code: &[u8; 4], rest: &[u8]) -> Vec<u8> {
+    let mut s = tlv(&[der::IA5_STRING], code);
+    s.extend_from_slice(rest);
+    tlv(&private(code), &tlv(&[der::SEQUENCE], &s))
+}
+
+fn int(code: &[u8; 4], v: u32) -> Vec<u8> {
+    let b = v.to_be_bytes();
+    let mut c = b[b.iter().position(|&x| x != 0).unwrap_or(3)..].to_vec();
+    if c[0] & 0x80 != 0 {
+        c.insert(0, 0);
+    }
+    named(code, &tlv(&[der::INTEGER], &c))
+}
+
+fn data(code: &[u8; 4], v: &[u8]) -> Vec<u8> {
+    named(code, &tlv(&[der::OCTET_STRING], v))
+}
+
+fn boolean(code: &[u8; 4], v: bool) -> Vec<u8> {
+    named(code, &tlv(&[der::BOOLEAN], &[if v { 0xff } else { 0 }]))
+}
+
+fn entry(code: &[u8; 4], props: &[Vec<u8>]) -> Vec<u8> {
+    named(code, &tlv(&[der::SET], &props.concat()))
+}
+
+/// An IM4M of `entries`, with a signature of four zero bytes.
+fn manifest(entries: &[Vec<u8>]) -> Vec<u8> {
+    let mut m = tlv(&[der::IA5_STRING], b"IM4M");
+    m.extend(tlv(&[der::INTEGER], &[0]));
+    m.extend(tlv(&[der::SET], &entry(b"MANB", entries)));
+    m.extend(tlv(&[der::OCTET_STRING], &[0; 4]));
+    tlv(&[der::SEQUENCE], &m)
+}
+
+/// The boot manifest: the machine's chip and board, and digests for the
+/// objects it names.
+fn boot_manifest() -> Vec<u8> {
+    manifest(&[
+        entry(
+            b"MANP",
+            &[
+                int(b"BORD", 0x20),
+                int(b"CHIP", 0xfe00),
+                boolean(b"CPRO", true),
+                int(b"CEPO", 1),
+                int(b"SDOM", 1),
+                int(b"ECID", 0x0123_4567),
+                data(b"BNCH", &[0x42; 48]),
+            ],
+        ),
+        entry(b"dtre", &[data(b"DGST", &[1; 48])]),
+        entry(b"krnl", &[data(b"DGST", &[2; 48]), boolean(b"EKEY", true)]),
+        entry(b"trst", &[data(b"DGST", &[3; 48])]),
+    ])
+}
+
+/// A raw IM4P of `kind` holding `payload`.
+fn im4p(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut c = tlv(&[der::IA5_STRING], b"IM4P");
+    c.extend(tlv(&[der::IA5_STRING], kind));
+    c.extend(tlv(&[der::IA5_STRING], b"synthetic"));
+    c.extend(tlv(&[der::OCTET_STRING], payload));
+    tlv(&[der::SEQUENCE], &c)
+}
+
+/// An IMG4 of `payload` and the manifest `m`.
+fn img4(payload: &[u8], m: &[u8]) -> Vec<u8> {
+    let mut c = tlv(&[der::IA5_STRING], b"IMG4");
+    c.extend_from_slice(payload);
+    c.extend(tlv(&[0xa0], m));
+    tlv(&[der::SEQUENCE], &c)
+}
+
+/// The LocalPolicy, an IMG4 whose manifest carries the policy's own
+/// properties.
+fn policy() -> Vec<u8> {
+    let m = manifest(&[entry(
+        b"MANP",
+        &[
+            int(b"CHIP", 0xfe00),
+            int(b"BORD", 0x20),
+            data(b"lpnh", &[4; 48]),
+            data(b"vuid", &[5; 16]),
+            boolean(b"smb0", true),
+        ],
+    )]);
+    img4(&im4p(b"lpol", &[0; 16]), &m)
+}
+
+/// The kernel collection's lowest address.
+const LO: u64 = 0xffff_fe00_0700_4000;
+
+/// A kernel collection: an `MH_FILESET` of five 16 KiB segments, an entry
+/// point in `__TEXT_EXEC`, an `LC_UUID`, and one member, `com.apple.kernel`,
+/// whose symbols are the two the test kexts import.
+fn kernel_collection() -> Vec<u8> {
+    fn put32(d: &mut [u8], at: usize, v: u32) {
+        d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put64(d: &mut [u8], at: usize, v: u64) {
+        d[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    let mut d = vec![0u8; 0x14000];
+    put32(&mut d, 0, 0xfeed_facf);
+    put32(&mut d, 4, 0x0100_000c);
+    put32(&mut d, 8, 0x8000_0002);
+    put32(&mut d, 12, 12); // MH_FILESET
+    let mut at = 32;
+    let mut ncmds = 0;
+    for (name, off, prot) in [
+        ("__TEXT", 0, 1),
+        ("__TEXT_EXEC", 0x4000, 5),
+        ("__DATA_CONST", 0x8000, 3),
+        ("__DATA", 0xc000, 3),
+        ("__LINKEDIT", 0x10000, 1),
+    ] {
+        put32(&mut d, at, 0x19);
+        put32(&mut d, at + 4, 72);
+        d[at + 8..at + 8 + name.len()].copy_from_slice(name.as_bytes());
+        put64(&mut d, at + 24, LO + off);
+        put64(&mut d, at + 32, 0x4000);
+        put64(&mut d, at + 40, off);
+        put64(&mut d, at + 48, 0x4000);
+        put32(&mut d, at + 56, prot);
+        put32(&mut d, at + 60, prot);
+        at += 72;
+        ncmds += 1;
+    }
+    // LC_UNIXTHREAD: ARM_THREAD_STATE64, its pc after x0 to x28, fp, lr, sp.
+    put32(&mut d, at, 5);
+    put32(&mut d, at + 4, 16 + 68 * 4);
+    put32(&mut d, at + 8, 6);
+    put32(&mut d, at + 12, 68);
+    put64(&mut d, at + 16 + 32 * 8, LO + 0x4100);
+    at += 16 + 68 * 4;
+    ncmds += 1;
+    // LC_UUID.
+    put32(&mut d, at, 0x1b);
+    put32(&mut d, at + 4, 24);
+    d[at + 8..at + 24].copy_from_slice(&[0x5a; 16]);
+    at += 24;
+    ncmds += 1;
+    // LC_FILESET_ENTRY for the kernel, whose header is at 0x1000.
+    let name = b"com.apple.kernel\0";
+    let size = (32 + name.len()).next_multiple_of(8);
+    put32(&mut d, at, 0x8000_0035);
+    put32(&mut d, at + 4, size as u32);
+    put64(&mut d, at + 8, LO + 0x1000);
+    put64(&mut d, at + 16, 0x1000);
+    put32(&mut d, at + 24, 32);
+    d[at + 32..at + 32 + name.len()].copy_from_slice(name);
+    at += size;
+    ncmds += 1;
+    put32(&mut d, 16, ncmds);
+    put32(&mut d, 20, (at - 32) as u32);
+
+    // The kernel's own header: an MH_EXECUTE with one LC_SYMTAB, whose
+    // table and strings are in __LINKEDIT.
+    let m = 0x1000;
+    put32(&mut d, m, 0xfeed_facf);
+    put32(&mut d, m + 4, 0x0100_000c);
+    put32(&mut d, m + 8, 0x8000_0002);
+    put32(&mut d, m + 12, 2);
+    put32(&mut d, m + 16, 1);
+    put32(&mut d, m + 20, 24);
+    let strings = b"\0_IOLog\0_kprintf\0";
+    for (o, v) in [
+        (32, 2),
+        (36, 24),
+        (40, 0x10000),
+        (44, 2),
+        (48, 0x10040),
+        (52, strings.len() as u32),
+    ] {
+        put32(&mut d, m + o, v);
+    }
+    for (i, (strx, value)) in [(1u32, LO + 0x4200), (8, LO + 0x4300)].iter().enumerate() {
+        let e = 0x10000 + 16 * i;
+        put32(&mut d, e, *strx);
+        d[e + 4] = 0x0f; // N_SECT | N_EXT
+        d[e + 5] = 2;
+        put64(&mut d, e + 8, *value);
+    }
+    d[0x10040..0x10040 + strings.len()].copy_from_slice(strings);
+    // Some code: the entry point and the two functions return.
+    for at in [0x4100, 0x4200, 0x4300] {
+        put32(&mut d, at, 0xd65f_03c0);
+    }
+    d
+}
+
+fn node(name: &str, props: &[(&str, &[u8])], children: Vec<Node>) -> Node {
+    let mut n = Node::default();
+    n.set_str("name", name);
+    for (k, v) in props {
+        n.set(k, v);
+    }
+    n.children = children;
+    n
+}
+
+fn cells(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|c| c.to_le_bytes()).collect()
+}
+
+/// A device tree template with every node the boots fill, a directive for
+/// the serial number, the devices the boots drop or keep, and more CPUs than
+/// the machine has.
+fn template() -> Vec<u8> {
+    let chosen = node(
+        "chosen",
+        &[],
+        [
+            "manifest-properties",
+            "manifest-object-properties",
+            "boot-object-manifests",
+            "secure-boot-hashes",
+            "asmb",
+            "memory-map",
+            "carveout-memory-map",
+        ]
+        .iter()
+        .map(|n| node(n, &[], Vec::new()))
+        .collect(),
+    );
+    let cpus = node(
+        "cpus",
+        &[],
+        (0..4u32)
+            .map(|i| {
+                let mut c = node(&alloc::format!("cpu{i}"), &[], Vec::new());
+                c.set_u32("cpu-id", i);
+                c
+            })
+            .collect(),
+    );
+    let pcie = node(
+        "pcie",
+        &[(
+            "ranges",
+            &cells(&[0x0200_0000, 0x5000_0000, 0, 0x4000_0000, 0, 0x2fff_0000, 0]),
+        )],
+        Vec::new(),
+    );
+    let arm_io = node(
+        "arm-io",
+        &[("ranges", &cells(&[0, 0, 0x1000_0000, 0, 0x7000_0000, 0]))],
+        vec![
+            pcie,
+            node("gfx", &[], Vec::new()),
+            node("avp-ctrr", &[], Vec::new()),
+            node("avp-rtc", &[], Vec::new()),
+            node("pl031-rtc", &[], Vec::new()),
+            node(
+                "uart0",
+                &[("reg", &cells(&[0x2000_0000, 0x4000]))],
+                Vec::new(),
+            ),
+        ],
+    );
+    let util = node(
+        "util",
+        &[("regions", &cells(&[2, 0xa0_0000, 0x10_0000]))],
+        Vec::new(),
+    );
+    let mut root = node(
+        "device-tree",
+        &[
+            ("compatible", b"Synthetic1,1\0"),
+            ("model", b"Synthetic1,1\0"),
+            ("platform-name", &[0; 32]),
+        ],
+        vec![
+            chosen,
+            cpus,
+            arm_io,
+            node("pram", &[], Vec::new()),
+            node("vram", &[], Vec::new()),
+            node("product", &[], vec![util]),
+            node("osenvironments", &[], Vec::new()),
+        ],
+    );
+    root.properties.push(Property {
+        name: "serial-number".into(),
+        flag: true,
+        value: b"syscfg/SrNm/0x20".to_vec(),
+    });
+    root.serialize()
+}
+
+/// A valid NVRAM bank of `size` bytes with the given generation: the header
+/// partition's signature and magic, the generation at +0x14, and an Adler-32
+/// over the bytes from +0x14 on at +0x10.
+fn nvram_bank(size: usize, generation: u32) -> Vec<u8> {
+    let mut v = vec![0u8; size];
+    v[0] = 0x5a;
+    v[4..9].copy_from_slice(b"nvram");
+    v[0x14..0x18].copy_from_slice(&generation.to_le_bytes());
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in &v[0x14..] {
+        a = (a + u32::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    v[0x10..0x14].copy_from_slice(&((b << 16) | a).to_le_bytes());
+    v
+}
+
+/// A root hash payload: u32 {2, 0, 1, 0x20}, then three 64-byte slots.
+fn root_hash(fill: u8) -> Vec<u8> {
+    let mut v = cells(&[2, 0, 1, 0x20]);
+    v.extend((0..192).map(|i| fill ^ i as u8));
+    v
+}
+
+fn machine() -> Machine {
+    Machine {
+        ram_base: 0x1_0000_0000,
+        ram_size: 0x2_0000_0000,
+        pcie_window: (0x5000_0000, 0x1fff_0000),
+        cpus: 2,
+        ecid: 0x0123_4567,
+        rnd: 0x6a5a_78a3,
+        serial: "SYNTH0001".into(),
+        model: "VM0001".into(),
+        region: "LL/A".into(),
+        soc_name: "Synthetic SoC".into(),
+        platform_name: "vmapple2".into(),
+        chip_id: 0xfe00,
+        board_id: 0x20,
+        display: None,
+        display_nodes: Vec::new(),
+        avp_rtc: true,
+    }
+}
+
+/// Guest RAM as two sparse regions: the kernel's static memory from RAM's
+/// base, and the carveouts at its top.
+struct Ram {
+    base: u64,
+    low: Vec<u8>,
+    high_at: u64,
+    high: Vec<u8>,
+}
+
+impl Ram {
+    fn new(m: &Machine) -> Ram {
+        Ram {
+            base: m.ram_base,
+            low: vec![0; 48 << 20],
+            high_at: m.ram_base + m.ram_size - (8 << 20),
+            high: vec![0; 8 << 20],
+        }
+    }
+}
+
+impl Memory for Ram {
+    fn bytes(&mut self, pa: u64, len: usize) -> Option<&mut [u8]> {
+        let end = pa.checked_add(len as u64)?;
+        for (at, mem) in [(self.base, &mut self.low), (self.high_at, &mut self.high)] {
+            if pa >= at && end <= at + mem.len() as u64 {
+                let o = (pa - at) as usize;
+                return Some(&mut mem[o..o + len]);
+            }
+        }
+        None
+    }
+}
+
+/// SHA-384, in hex, of what a boot wrote: the entry, the boot arguments'
+/// address, and each range it wrote with its bytes.
+fn digest(ram: &mut Ram, h: &Handoff) -> String {
+    let mut s = Sha384::new();
+    s.update(&h.entry.to_le_bytes());
+    s.update(&h.boot_args.to_le_bytes());
+    for (at, len) in h.written {
+        s.update(&at.to_le_bytes());
+        s.update(&len.to_le_bytes());
+        s.update(ram.bytes(at, len as usize).unwrap());
+    }
+    s.finalize()
+        .iter()
+        .map(|b| alloc::format!("{b:02x}"))
+        .collect()
+}
+
+/// The bundle's place, which the kernel's static memory must end below.
+const LIMIT: u64 = 0x1_2000_0000;
+
+/// The installed boot's objects.
+struct Objects {
+    manifest: Vec<u8>,
+    kernel: Vec<u8>,
+    device_tree: Vec<u8>,
+    root_hash: Vec<u8>,
+    base_root_hash: Vec<u8>,
+    static_trust_cache: Vec<u8>,
+    base_trust_cache: Vec<u8>,
+    policy: Vec<u8>,
+    sfr_manifest: Vec<u8>,
+    nvram: Vec<u8>,
+}
+
+impl Objects {
+    fn new() -> Objects {
+        let mut nvram = nvram_bank(0x8000, 3);
+        nvram.extend(nvram_bank(0x8000, 7));
+        let sfr = manifest(&[entry(
+            b"MANP",
+            &[int(b"CHIP", 0xfe00), int(b"BORD", 0x20), int(b"SDOM", 1)],
+        )]);
+        Objects {
+            manifest: boot_manifest(),
+            kernel: im4p(b"krnl", &kernel_collection()),
+            device_tree: img4(&im4p(b"dtre", &template()), &boot_manifest()),
+            root_hash: im4p(b"isys", &root_hash(0x11)),
+            base_root_hash: im4p(b"csys", &root_hash(0x22)),
+            static_trust_cache: im4p(b"trst", &[0x33; 0x180]),
+            base_trust_cache: im4p(b"bstc", &[0x44; 0x80]),
+            policy: policy(),
+            sfr_manifest: sfr,
+            nvram,
+        }
+    }
+
+    fn files(&self) -> Files<'_> {
+        Files {
+            volume_group: "11111111-2222-3333-4444-555555555555",
+            boot_dir: "ABCDEF",
+            manifest: &self.manifest,
+            kernel: &self.kernel,
+            device_tree: &self.device_tree,
+            root_hash: &self.root_hash,
+            base_root_hash: &self.base_root_hash,
+            static_trust_cache: &self.static_trust_cache,
+            base_trust_cache: &self.base_trust_cache,
+            policy: &self.policy,
+            sfr_manifest: &self.sfr_manifest,
+            nvram_region: &self.nvram,
+        }
+    }
+}
+
+fn info(id: &str) -> Vec<u8> {
+    alloc::format!(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+         <key>CFBundleIdentifier</key><string>{id}</string>\
+         <key>CFBundleExecutable</key><string>Synthetic</string>\
+         <key>IOKitPersonalities</key><dict><key>p</key><dict>\
+         <key>IOClass</key><string>Synthetic</string></dict></dict>\
+         </dict></plist>"
+    )
+    .into_bytes()
+}
+
+/// The installed boot of the synthetic guest writes what it wrote when the
+/// digest was taken.
+#[test]
+fn installed_boot_writes_the_same_bytes() {
+    let o = Objects::new();
+    let m = machine();
+    let mut ram = Ram::new(&m);
+    let h = boot::prepare(
+        &m,
+        &o.files(),
+        &Config::default(),
+        &mut ram,
+        LIMIT,
+        &[7; 48],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        digest(&mut ram, &h),
+        "5df06d2bdfc4eb0b9c1ec08ef8b6bda45e17c3719ab4e3d419792d21992d3863ce692b860a66ba0c83ddf60904fd8953"
+    );
+}
+
+/// The installed boot with two kexts, so an Auxiliary KC, writes what it
+/// wrote when the digest was taken.
+#[test]
+fn installed_boot_with_kexts_writes_the_same_bytes() {
+    use crate::kext::tests::{kext, with_data_in_code};
+    let o = Objects::new();
+    let m = machine();
+    let (one, two) = (kext(), with_data_in_code(&[(0x1800, 4), (0x1900, 8)]));
+    let (info_one, info_two) = (
+        info("org.example.synthetic.one"),
+        info("org.example.synthetic.two"),
+    );
+    let config = Config {
+        command_line: "-v serial=3".into(),
+        kexts: vec![
+            Kext {
+                path: "Kexts/One.kext".into(),
+                id: "org.example.synthetic.one".into(),
+                info: &info_one,
+                executable: &one,
+            },
+            Kext {
+                path: "Kexts/Two.kext".into(),
+                id: "org.example.synthetic.two".into(),
+                info: &info_two,
+                executable: &two,
+            },
+        ],
+        ..Config::default()
+    };
+    let mut ram = Ram::new(&m);
+    let h = boot::prepare(
+        &m,
+        &o.files(),
+        &config,
+        &mut ram,
+        LIMIT,
+        &[7; 48],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        digest(&mut ram, &h),
+        "3f14bf520f2be089c08f2e25f2f75ec102ca3c49635f0fc096b5bec0422b0203d5fc356b08560698188c5de160e76dea"
+    );
+}
+
+/// The restore boot of the synthetic guest writes what it wrote when the
+/// digest was taken.
+#[test]
+fn restore_boot_writes_the_same_bytes() {
+    let o = Objects::new();
+    let m = machine();
+    let kc = im4p(b"krnl", &kernel_collection());
+    let dt = im4p(b"dtre", &template());
+    let tc = im4p(b"rtsc", &[0x55; 0x100]);
+    let rd: Vec<u8> = (0..0x10000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let rd = im4p(b"rdsk", &rd);
+    let input = Input {
+        kernelcache: crate::img4::parse_im4p(&kc).unwrap(),
+        device_tree: crate::img4::parse_im4p(&dt).unwrap(),
+        trust_cache: crate::img4::parse_im4p(&tc).unwrap(),
+        ramdisk: crate::img4::parse_im4p(&rd).unwrap(),
+        ramdisk_len: rd.len(),
+        apticket: &o.manifest,
+        policy: &o.policy,
+        nonce: &[0x66; 32],
+        boot_args: "rd=md0 -restore",
+    };
+    let mut ram = Ram::new(&m);
+    let h = boot::prepare_restore(&m, &input, &o.nvram, &mut ram, LIMIT, &[9; 48], &mut |_| {})
+        .unwrap();
+    assert_eq!(
+        digest(&mut ram, &h),
+        "b567933cc21119eabd2c255959bb1b1dbee745c394d8803b45dadaa1fa6be346965e5e5c74c5594df670d21da9882206"
+    );
+}

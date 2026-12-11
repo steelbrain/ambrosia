@@ -59,6 +59,8 @@ disk.
 - `elf`: loads graphics driver modules, ELF static PIEs.
 - `graphics`: the graphics driver interface's types.
 - `console`: draws the early console's text on a framebuffer.
+- `synthetic`: a guest's boot objects built in memory, for tests that pin
+  the bytes each boot writes to RAM.
 
 It depends on two crates, both `no_std`: `compcol` for LZFSE and `font8x8`
 for the console's glyphs. The tests also use `sha2`, for SHA-256.

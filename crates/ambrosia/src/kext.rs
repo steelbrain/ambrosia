@@ -659,6 +659,7 @@ pub(crate) mod tests {
         put(&mut d, 8, &(CPU_SUBTYPE_ARM64E | 0x8000_0000).to_le_bytes());
         put(&mut d, 12, &MH_KEXT_BUNDLE.to_le_bytes());
         put(&mut d, 16, &4u32.to_le_bytes());
+        put(&mut d, 20, &184u32.to_le_bytes()); // sizeofcmds
         segment(&mut d, 32, b"__TEXT", 0, 0x4000, 0x4000);
         segment(&mut d, 104, b"__LINKEDIT", 0x4000, 0x4000, 0x90);
         let lc = 176;
@@ -721,6 +722,7 @@ pub(crate) mod tests {
         // The fifth command goes after the four, which end at 216.
         for (at, v) in [
             (16, 5),
+            (20, 200),
             (216, LC_DATA_IN_CODE),
             (220, 16),
             (224, table),
