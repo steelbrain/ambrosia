@@ -77,7 +77,8 @@ rust-lld's output has 64 KiB-aligned segments and only
 `R_AARCH64_RELATIVE` relocations. `graphics.rs` uses nothing but `core`, so
 a Rust module can include it as it is, with `#[path]`. The interface is
 C's, so a module can be written in any language whose toolchain produces
-the file above. Only rust-lld's output has been tried.
+the file above. The example is rust-lld's output, and `make test` loads
+it; no other linker's output is tested.
 
 ## The entry point
 
@@ -234,8 +235,8 @@ It must:
   many displays as the device can have, and a device with fewer gets only
   its own ([configuration](configuration.md#graphics--displaynode)). The
   early console and the kernel's console use only display 0. A module sets
-  `displays` only when `revision` is 2 or later; Ambrosia before revision 2
-  never reads it.
+  `displays` only when `revision` is 2 or later; an Ambrosia that passes a
+  lower revision never reads it.
 - Ambrosia's console draws font8x8's glyphs at twice their size, light
   grey on black: 64 columns by 48 rows at 1024 by 768. It never reads the
   framebuffer back. Long lines wrap, and at the bottom it starts again at
