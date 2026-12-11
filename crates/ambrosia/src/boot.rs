@@ -116,8 +116,6 @@ pub enum Error {
     },
     /// A redirect can't be made; the string says which and why.
     Redirect(String),
-    /// The Boot KC can't take the kexts marked `Early`; the string says why.
-    BootKc(&'static str),
     /// A kext the configuration names can't be placed: its bundle
     /// identifier, and why.
     Kext(String, KextError),
@@ -167,7 +165,6 @@ impl fmt::Display for Error {
             ),
             Error::Place(what) => write!(f, "can't build the Auxiliary KC: {what}"),
             Error::Redirect(what) => write!(f, "Kernel.Redirect {what}"),
-            Error::BootKc(what) => write!(f, "can't place the early kexts in the Boot KC: {what}"),
             Error::NoPrelinkArray => f.write_str(
                 "the prelink info has no _PrelinkInfoDictionary array to add the kexts to",
             ),
@@ -463,24 +460,9 @@ pub fn prepare(
     // placed below the Boot KC so its lowest segment lies below the Boot KC's
     // (the two guard panics in arm_vm_init). Reserve page-aligned room for the
     // whole collection in the block below it, under the trust caches.
-    // Kexts marked Early go in the Boot KC (bootkc.rs), the rest in the
-    // Auxiliary KC.
-    let early_kexts: Vec<crate::auxkc::KextInput<'_>> = config
-        .kexts
-        .iter()
-        .filter(|k| k.early)
-        .filter_map(|k| {
-            k.executable.map(|e| crate::auxkc::KextInput {
-                id: k.id.as_str(),
-                info: k.info,
-                exe: e,
-            })
-        })
-        .collect();
     let aux_kexts: Vec<crate::auxkc::KextInput<'_>> = config
         .kexts
         .iter()
-        .filter(|k| !k.early)
         .filter_map(|k| {
             k.executable.map(|e| crate::auxkc::KextInput {
                 id: k.id.as_str(),
@@ -656,31 +638,18 @@ pub fn prepare(
     // words for the kernel's deferred AuxKC loader to rebase and sign: a rebase
     // targets this collection by its zero-based offset, a bind the Boot KC by
     // the resolved symbol's offset from `lo`. The handover records where each
-    // kext landed. The early kexts go in the Boot KC first, and the AuxKC's
-    // kexts bind to their exports as to any Boot KC member's.
+    // kext landed, and the AuxKC kexts' exports are what redirects jump to.
     let aux_va = aux_at - phys_base + virt_base;
-    let mut symbols = if early_kexts.is_empty() && aux_kexts.is_empty() {
-        BTreeMap::new()
-    } else {
-        Header::parse(kc)
-            .map_err(Error::Kernel)?
-            .all_symbols(kc)
-            .map_err(Error::Kernel)?
-    };
-    // The early kexts, placed in the Boot KC itself, unslid.
-    let (early_placed, early_exports) = if early_kexts.is_empty() {
-        (Vec::new(), BTreeMap::new())
-    } else {
-        crate::bootkc::refuse_taken_ids(&h, &early_kexts)?;
-        crate::bootkc::inject(kc, lo, &early_kexts, &symbols, log)?
-    };
-    crate::bootkc::add_exports(&mut symbols, &early_exports);
     let mut aux_exports: BTreeMap<String, u64> = BTreeMap::new();
-    let (aux_image, mut placed): (Option<Vec<u8>>, Vec<PlacedKext<'_>>) = if aux_kexts.is_empty() {
+    let (aux_image, placed): (Option<Vec<u8>>, Vec<PlacedKext<'_>>) = if aux_kexts.is_empty() {
         (None, Vec::new())
     } else {
         let boot_uuid = crate::auxkc::boot_kc_uuid(kc)
             .ok_or(Error::Place("the kernel collection has no LC_UUID"))?;
+        let symbols = Header::parse(kc)
+            .map_err(Error::Kernel)?
+            .all_symbols(kc)
+            .map_err(Error::Kernel)?;
         let (aux, exports) =
             crate::auxkc::build_with_exports(&aux_kexts, aux_va, lo, &boot_uuid, &symbols, log)?;
         aux_exports = exports;
@@ -721,23 +690,13 @@ pub fn prepare(
         ));
         (Some(aux), placed)
     };
-    // The early kexts in the handover too, at their slid headers.
-    for (p, ki) in early_placed.iter().zip(&early_kexts) {
-        placed.push(PlacedKext {
-            id: ki.id,
-            base: p.base + slide,
-            size: p.size,
-        });
-    }
-
     // The configuration's redirects: each function's first instructions
-    // become a jump to a placed kext's function at its runtime address, an
-    // early kext's slid, an AuxKC kext's where the kernel loads the AuxKC.
+    // become a jump to a placed kext's function at its runtime address, where
+    // the kernel loads the AuxKC.
     for r in &config.redirects {
-        let to = early_exports
+        let to = aux_exports
             .get(&r.to)
-            .map(|va| va + slide)
-            .or_else(|| aux_exports.get(&r.to).map(|o| aux_va + o))
+            .map(|o| aux_va + o)
             .ok_or_else(|| redirect_error(r, "no placed kext exports the target"))?;
         redirect(kc, lo, &h, r, to)?;
         log(format_args!("redirect {} -> {} at {to:#x}", r.symbol, r.to));
@@ -1496,11 +1455,6 @@ mod tests {
         assert_eq!(
             Error::Populate(tree::Error::DisplayNodeTaken(1)).to_string(),
             "/arm-io already has a node with display 1's name in Graphics.DisplayNode"
-        );
-        assert_eq!(
-            Error::BootKc("the Boot KC has no LC_DYLD_CHAINED_FIXUPS").to_string(),
-            "can't place the early kexts in the Boot KC: the Boot KC has no \
-             LC_DYLD_CHAINED_FIXUPS"
         );
     }
 

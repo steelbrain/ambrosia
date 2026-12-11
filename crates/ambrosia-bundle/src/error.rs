@@ -62,6 +62,9 @@ pub enum Error {
     /// Two enabled entries of `Kernel.Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// An entry of `Kernel.Add` has an `Early` key, which the firmware
+    /// refuses: the entry's key path, such as `Kernel.Add[0]`.
+    Early(String),
     /// A kext the configuration names whose Info.plist is not in the bundle:
     /// its `BundlePath`.
     NoKext(String),
@@ -107,7 +110,7 @@ fn expected(key: &str) -> (&'static str, bool) {
         "DisplayNode" => ("a string, or an array of strings", false),
         "Kernel" | "Graphics" => ("a dictionary", false),
         "Add" | "Patch" | "Redirect" | "ExportVtableDiscriminators" => ("an array", false),
-        "Enabled" | "Early" => ("a boolean, <true/> or <false/>", false),
+        "Enabled" => ("a boolean, <true/> or <false/>", false),
         "Find" | "Replace" => ("data, base64 in <data>", true),
         "Count" => ("an integer", false),
         "BundlePath" | "Identifier" | "Symbol" | "To" | "CFBundleIdentifier" => ("a string", true),
@@ -218,6 +221,11 @@ impl fmt::Display for Error {
                 f,
                 "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is {id}; \
                  the kernel can hold only one kext by a name"
+            ),
+            Error::Early(key) => write!(
+                f,
+                "config.plist: {key} has an Early key, but Ambrosia places every kext in the \
+                 Auxiliary KC and has no Early"
             ),
             Error::NoKext(path) => write!(
                 f,

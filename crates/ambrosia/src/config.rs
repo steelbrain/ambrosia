@@ -91,9 +91,6 @@ pub struct Kext<'a> {
     pub info: &'a [u8],
     /// Its executable, if its Info.plist names one.
     pub executable: Option<&'a [u8]>,
-    /// From `Early`: placed in the Boot KC, for a kext the kernel needs before
-    /// user space, rather than in the Auxiliary KC.
-    pub early: bool,
 }
 
 /// A patch to apply to one kernel collection entry.
@@ -184,6 +181,11 @@ pub enum Error {
     /// Two enabled entries of `Kernel` > `Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// An entry of `Kernel` > `Add` has an `Early` key: its index. Ambrosia
+    /// places every kext in the Auxiliary KC, and a kext the configuration
+    /// asks to start earlier would otherwise start later than it was meant
+    /// to, with nothing said.
+    Early(usize),
     /// A kext whose Info.plist is not in the bundle: its `BundlePath`.
     NoKext(String),
     /// A kext's executable, which its Info.plist names, is not in the bundle:
@@ -214,6 +216,11 @@ impl fmt::Display for Error {
             Error::KextTwice(id) => write!(
                 f,
                 "{config}: Kernel.Add names two kexts whose CFBundleIdentifier is {id}"
+            ),
+            Error::Early(i) => write!(
+                f,
+                "{config}: Kernel.Add[{i}] has an Early key, but Ambrosia places every kext \
+                 in the Auxiliary KC and has no Early"
             ),
             Error::NoKext(path) => write!(
                 f,
@@ -350,14 +357,15 @@ impl<'a> Config<'a> {
         let add = optional(kernel, &kernel_at, "Add", Value::as_array)?.unwrap_or_default();
         for (i, e) in add.iter().enumerate() {
             let at = config_at(&format!("Kernel.Add[{i}]."));
+            if e.get("Early").is_some() {
+                return Err(Error::Early(i));
+            }
             if optional(e, &at, "Enabled", Value::as_bool)? == Some(false) {
                 continue;
             }
             let path = required(e, &at, "BundlePath", Value::as_str)?;
-            let mut k = kext(bundle, path.trim_end_matches('/'))?;
-            k.early = optional(e, &at, "Early", Value::as_bool)?.unwrap_or(false);
-            // The kernel would find two kexts by one name, in one collection
-            // or across the two.
+            let k = kext(bundle, path.trim_end_matches('/'))?;
+            // The kernel holds one kext by a name.
             if config.kexts.iter().any(|o| o.id == k.id) {
                 return Err(Error::KextTwice(k.id));
             }
@@ -456,7 +464,6 @@ fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
         id,
         info,
         executable,
-        early: false,
     })
 }
 
@@ -501,12 +508,9 @@ mod tests {
     }
 
     #[test]
-    fn reads_early_kexts_and_redirects() {
+    fn reads_redirects() {
         let a = config(
             r#"<dict><key>Kernel</key><dict>
-            <key>Add</key><array>
-              <dict><key>BundlePath</key><string>Kexts/T.kext</string><key>Early</key><true/></dict>
-            </array>
             <key>Redirect</key><array>
               <dict><key>Identifier</key><string>com.apple.kernel</string>
                 <key>Symbol</key><string>_f</string><key>To</key><string>_g</string></dict>
@@ -514,14 +518,10 @@ mod tests {
                 <key>Symbol</key><string>_h</string><key>To</key><string>_i</string>
                 <key>Enabled</key><false/></dict>
             </array></dict></dict>"#,
-            &[
-                ("Kexts/T.kext/Contents/Info.plist", 0o100644, KEXT_INFO),
-                ("Kexts/T.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
-            ],
+            &[],
         );
         let b = Bundle::parse(&a).unwrap();
         let c = Config::read(&b).unwrap();
-        assert!(c.kexts[0].early);
         assert_eq!(
             c.redirects,
             [Redirect {
@@ -533,14 +533,44 @@ mod tests {
     }
 
     #[test]
+    fn refuses_an_early_key() {
+        // Whatever its value, and in an entry that is not enabled too: a kext
+        // meant to start early must not start late with nothing said.
+        for entry in [
+            "<key>Early</key><true/>",
+            "<key>Early</key><false/>",
+            "<key>Early</key><true/><key>Enabled</key><false/>",
+        ] {
+            let a = config(
+                &format!(
+                    "<dict><key>Kernel</key><dict><key>Add</key><array>\
+                     <dict><key>BundlePath</key><string>Kexts/T.kext</string></dict>\
+                     <dict><key>BundlePath</key><string>Kexts/T.kext</string>{entry}</dict>\
+                     </array></dict></dict>"
+                ),
+                &[
+                    ("Kexts/T.kext/Contents/Info.plist", 0o100644, KEXT_INFO),
+                    ("Kexts/T.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
+                ],
+            );
+            let b = Bundle::parse(&a).unwrap();
+            let e = Config::read(&b).unwrap_err();
+            assert_eq!(e, Error::Early(1), "{entry}");
+            assert_eq!(
+                e.to_string(),
+                "config.plist: Kernel.Add[1] has an Early key, but Ambrosia places every kext \
+                 in the Auxiliary KC and has no Early"
+            );
+        }
+    }
+
+    #[test]
     fn refuses_two_kexts_with_one_identifier() {
-        // Two bundles whose Info.plists give one CFBundleIdentifier, the
-        // second early: refused, whichever collection each would go in.
+        // Two bundles whose Info.plists give one CFBundleIdentifier.
         let a = config(
             r#"<dict><key>Kernel</key><dict><key>Add</key><array>
               <dict><key>BundlePath</key><string>Kexts/T.kext</string></dict>
-              <dict><key>BundlePath</key><string>Kexts/U.kext</string>
-                <key>Early</key><true/></dict>
+              <dict><key>BundlePath</key><string>Kexts/U.kext</string></dict>
             </array></dict></dict>"#,
             &[
                 ("Kexts/T.kext/Contents/Info.plist", 0o100644, KEXT_INFO),

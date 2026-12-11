@@ -93,10 +93,6 @@ pub struct Segment {
     pub filesize: u64,
     /// The protection the segment starts with: read 1, write 2, execute 4.
     pub initprot: u32,
-    /// How far its contents reach from its start: to the end of its last
-    /// section, or its memory size if it has none. The linker rounds a
-    /// segment to whole pages; a placement that packs kexts takes this.
-    pub extent: u64,
 }
 
 /// One pointer the collection's chained-fixup pass would normally make right.
@@ -250,28 +246,13 @@ impl<'a> Kext<'a> {
                     }
                     let name = d.get(at + 8..at + 24).ok_or(Error::Truncated)?;
                     let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-                    let vmaddr = u64_at(d, at + 24)?;
-                    let vmsize = u64_at(d, at + 32)?;
-                    let mut extent = 0u64;
-                    for i in 0..nsects as usize {
-                        let sect = at + SEGMENT_SIZE as usize + SECTION_SIZE as usize * i;
-                        let end = u64_at(d, sect + 32)?
-                            .checked_add(u64_at(d, sect + 40)?)
-                            .ok_or(Error::Truncated)?;
-                        extent = extent.max(end.saturating_sub(vmaddr));
-                    }
                     let s = Segment {
                         name: String::from_utf8_lossy(&name[..end]).into_owned(),
-                        vmaddr,
-                        vmsize,
+                        vmaddr: u64_at(d, at + 24)?,
+                        vmsize: u64_at(d, at + 32)?,
                         fileoff: u64_at(d, at + 40)?,
                         filesize: u64_at(d, at + 48)?,
                         initprot: u32_at(d, at + 60)?,
-                        extent: if nsects == 0 {
-                            vmsize
-                        } else {
-                            extent.min(vmsize)
-                        },
                     };
                     // Placing the kext copies each segment's file bytes and
                     // reserves its memory size, so both must make sense.
@@ -577,40 +558,6 @@ mod tests {
         put(&mut d, h + 0x78, &0x2000u64.to_le_bytes());
         put(&mut d, h + 0x80, b"\0_kmod_info\0");
         d
-    }
-
-    /// `kext()` with two sections in its `__TEXT`, the second `len` bytes
-    /// long: the slots at 0x1000 and 0x40 bytes at 0x2000.
-    fn kext_with_sections(len: u64) -> Vec<u8> {
-        let mut d = kext();
-        // The commands after __TEXT's move up past its two sections.
-        let rest = d[104..216].to_vec();
-        d[104..104 + 160].fill(0);
-        d[104 + 160..216 + 160].copy_from_slice(&rest);
-        d[32 + 4..32 + 8].copy_from_slice(&(72u32 + 160).to_le_bytes());
-        d[32 + 64..32 + 68].copy_from_slice(&2u32.to_le_bytes());
-        d[20..24].copy_from_slice(&(216u32 + 160 - 32).to_le_bytes());
-        for (i, (addr, size)) in [(0x1000u64, 0x20u64), (0x2000, len)].iter().enumerate() {
-            let sect = 104 + 80 * i;
-            d[sect + 32..sect + 40].copy_from_slice(&addr.to_le_bytes());
-            d[sect + 40..sect + 48].copy_from_slice(&size.to_le_bytes());
-        }
-        d
-    }
-
-    #[test]
-    fn measures_a_segments_extent_by_its_sections() {
-        // To the end of its last section, not its whole page.
-        let d = kext_with_sections(0x40);
-        let k = Kext::parse(&d).unwrap();
-        assert_eq!(k.segments[0].vmsize, 0x4000);
-        assert_eq!(k.segments[0].extent, 0x2040);
-        // A segment without sections reaches its memory size.
-        assert_eq!(k.segments[1].name, "__LINKEDIT");
-        assert_eq!(k.segments[1].extent, 0x4000);
-        // A section past the segment's end is held to its memory size.
-        let d = kext_with_sections(0x8000);
-        assert_eq!(Kext::parse(&d).unwrap().segments[0].extent, 0x4000);
     }
 
     #[test]

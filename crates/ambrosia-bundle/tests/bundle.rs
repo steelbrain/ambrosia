@@ -519,8 +519,9 @@ fn configuration_errors() {
         b"<dict><key>Kernel</key><dict><key>Add</key><array><dict><key>BundlePath</key>\
               <string>Kexts/A.kext</string><key>Early</key><string>yes</string></dict>\
               </array></dict></dict>",
-        |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Add[0].Early"),
-        "config.plist: Kernel.Add[0].Early is not a boolean",
+        |e| matches!(e, Error::Early(key) if key == "Kernel.Add[0]"),
+        "config.plist: Kernel.Add[0] has an Early key, but Ambrosia places every kext in the \
+         Auxiliary KC and has no Early",
     );
     refused(
         "redirect",

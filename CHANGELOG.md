@@ -7,19 +7,17 @@ release's image is published with the release.
 
 ## Unreleased
 
-- A kext under `Kernel` > `Add` marked `Early` goes in the Boot KC itself,
-  for a driver the boot needs before user space loads the Auxiliary KC.
-  Its segments take the room the Boot KC's segments have left at their
-  ends, which differs by macOS build and is often none, its code within
-  the range the kernel maps executable for its kexts; its pointers join
-  the collection's chained fixups, and it gets a fileset entry and a
-  prelink dictionary ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - `Kernel` > `Redirect` sends a kernel collection function's callers to a
   placed kext's function, with a jump in place of the function's first
   instructions ([docs/configuration.md](docs/configuration.md#kernel--redirect)).
 - Two enabled kexts under `Kernel` > `Add` with one `CFBundleIdentifier`
   stop the boot with a configuration error, and `ambrosia-bundle` refuses
   them, since the kernel holds one kext by a name
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- An entry under `Kernel` > `Add` with an `Early` key stops the boot with
+  `config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`,
+  and `ambrosia-bundle` refuses it, so that a kext meant to start before
+  user space doesn't start later with nothing said
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.3 - Restore boot and multiple displays

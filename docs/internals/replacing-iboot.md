@@ -306,3 +306,9 @@ Ambrosia never writes `TTBR1_EL1`, which QEMU resets to zero.
   memory map points at an empty page.
 - **Apple's paravirtual devices.** Ambrosia has no driver, configuration
   key or handover field for them, and removes their nodes.
+- **Kexts in the Boot KC.** Every kext goes in the Auxiliary KC, which the
+  kernel loads once early user space runs. Making a kext a member of the
+  Boot KC would need the collection rebuilt with room for it: its later
+  segments moved, and every reference into them, pointers and code alike,
+  re-encoded. Ambrosia doesn't do it
+  ([the Boot KC's layout](lessons-learned.md#kernel-collections-and-kexts)).

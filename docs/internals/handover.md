@@ -24,8 +24,7 @@ It has one child for each placed kext, named by the kext's
 
 - `bundle-id`, a string: the `CFBundleIdentifier`;
 - `base`, 64 bits: the slid virtual address of the kext's `mach_header`,
-  inside the Auxiliary KC, or inside the Boot KC for a kext marked
-  `Early`;
+  inside the Auxiliary KC;
 - `size`, 64 bits: the span from the kext's lowest-addressed segment to the
   end of its highest.
 
@@ -62,23 +61,20 @@ plus the offsets in its own file.
 
 Ambrosia rewrites each placed kext's header so that its `LC_SEGMENT_64`
 commands give the addresses its segments took, as offsets from the
-Auxiliary KC's start, or as unslid addresses in the Boot KC for an early
-kext, and marks the header `MH_DYLIB_IN_CACHE`, which tells the kernel to
-slide those addresses in place as it loads the collection.
+collection's start, and marks the header `MH_DYLIB_IN_CACHE`, which tells
+the kernel to slide those addresses in place as it loads the collection.
 So read the header at `base`, follow its segment commands, and compare its
 `__TEXT` segment's address with `base`:
 
 - if they are equal, the addresses are already slid, and each is where
   that segment is at run time;
 - otherwise, `base` less the `__TEXT` address is the collection's load
-  address, or the slide for an early kext, and each segment is at that
-  plus its address in the header.
+  address, and each segment is at that load address plus its address in
+  the header.
 
 `size` bounds a kext's footprint, but since the kexts' segments interleave,
 the spans of two kexts overlap, and a span holds other kexts' bytes too.
-An early kext's segments are spread across the Boot KC, so its span holds
-the kernel's code and Apple's kexts as well. The segment commands are the
-exact map.
+The segment commands are the exact map.
 
 ## Vtable discriminators
 

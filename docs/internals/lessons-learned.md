@@ -68,35 +68,28 @@ link-edit tables must be emptied too, or the kernel walks them through the
 kext's unplaced `__LINKEDIT` and takes a data abort (`rewrite_sub_header`
 in `place.rs`).
 
-**Put a Boot KC kext's code before the kernel's.** In a 26.x Boot KC the
-kexts' code comes first in `__TEXT_EXEC` and the kernel's own code after
-it; the kernel maps executable for its kexts only the part before its
-`__TEXT_EXEC` (`segPLKTEXTEXEC`). The free space at the segment's end is
-in the kernel's `__LAST`, which it maps non-executable once booted: code
-placed there took an instruction-fetch permission fault on its first call
-(`kext_text_exec` in `bootkc.rs`).
-
-**Measure a Boot KC member by its sections.** The linker rounds the last
-member of each Boot KC segment up to the segment's end, so its segment's
-size covers the free space and leaves no room. Its sections end where its
-contents do. A kext's own segments are whole pages too, more than the free
-space holds; it is placed by its sections' extent (`used_end` in
-`bootkc.rs`, `Segment::extent` in `kext.rs`).
-
-**Join a Boot KC page's chain, don't restart it.** A page's chained fixups
-start at one slot and run to a slot whose `next` is 0. A kext's slots in a
-page that already has a chain are linked from that last slot; a page start
-pointing at the kext's slot would drop the page's own (`join_chains` in
-`bootkc.rs`).
-
 **Re-encode `adrp` after moving segments.** Merging segments moves a
 kext's code and data to new distances from each other, so every
-page-relative `adrp` the compiler computed is off. Each segment keeps its
-offset in a 4 KiB page, so only the page immediate changes, and the `add`
-or `ldr` that carries the low 12 bits stays right wherever the compiler put
-it. Only the bytes placed for a segment are scanned: an early kext's
-segment gets its contents, less than the file's whole pages, and what
-follows them is the Boot KC's own code (`relink_adrp` in `place.rs`).
+page-relative `adrp` the compiler computed is off. Each segment lands on a
+16 KiB boundary, so only the page immediate changes, and the `add` or
+`ldr` that carries the low 12 bits stays right wherever the compiler put it
+(`relink_adrp` in `place.rs`).
+
+**A Boot KC keeps no room for another member.** The collection's own
+`__TEXT` holds only its header and load commands; every member's `__TEXT`
+is in `__PRELINK_TEXT`. In `__TEXT_EXEC` the kernel maps executable for
+its kexts only their part (`segPLKTEXTEXEC` in XNU's `arm_vm_init.c`): in
+the Darwin 22.6, 23.6 and 24.6 collections the kernel's code starts the
+segment and the kexts' code follows the kernel's `__LAST`, and in 25.6,
+27.0 and 27.2 the kexts' code comes first and the kernel's after it,
+ending in `__LAST`, which the kernel maps non-executable once booted. The
+kernel starts a member only if every page of the segment that holds its
+start routine, as the member's own header gives that segment, is mapped
+executable (`OSKext::validateKextMapping`). What the linker leaves past
+each segment's last member is between nothing and 12 KiB and differs from
+build to build, so a kext can be made a member only of a collection
+rebuilt with room for it, which Ambrosia doesn't do
+([what Ambrosia leaves out](replacing-iboot.md#what-ambrosia-leaves-out)).
 
 **Two UUIDs must match.** The kernel reads the Auxiliary KC's identity from
 its `LC_UUID` and, as it registers the collection, from the prelink info's

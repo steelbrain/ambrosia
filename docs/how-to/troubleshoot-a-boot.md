@@ -142,16 +142,9 @@ read but couldn't be laid out:
   ([Kernel > Redirect](../configuration.md#kernel--redirect)).
 - `kext <id>: ...`: the configured kext whose `CFBundleIdentifier` is
   `<id>` can't be placed, for the reason the line gives
-  ([Kernel > Add](../configuration.md#kernel--add)). For a kext marked
-  `Early`, `the Boot KC's <segment> has no room left for it` means the
-  kext is larger than what that segment of the guest's kernel collection
-  has left; the `Boot KC room` line before it gives each segment's room.
+  ([Kernel > Add](../configuration.md#kernel--add)).
 - `can't build the Auxiliary KC: ...`: the kexts can't be placed together,
   such as when their chained fixups don't fit.
-- `can't place the early kexts in the Boot KC: ...`: the kernel collection
-  can't take the kexts marked `Early`, for the reason the line gives, such
-  as a header with no room for their fileset entries or prelink info with
-  no room for their dictionaries.
 - `Kernel.ExportVtableDiscriminators names <symbol>, which the kernel collection doesn't define`:
   an exported vtable symbol isn't in the kernel collection.
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:

@@ -119,8 +119,6 @@ An array of kexts to add, each a dictionary:
   bundle must hold `Contents/Info.plist` there, an XML property list with a
   `CFBundleIdentifier`. If the Info.plist names a `CFBundleExecutable`, the
   bundle must hold `Contents/MacOS/<name>` too.
-- `Early`, a boolean, default false: place the kext in the Boot KC itself
-  rather than in the Auxiliary KC (below).
 - `Enabled`, a boolean, default true. An entry set to false is skipped.
 
 Each enabled entry's kext must have a `CFBundleIdentifier` of its own,
@@ -128,15 +126,20 @@ since the kernel holds one kext by a name: two with one identifier stop
 the boot with
 `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`.
 
-Ambrosia places every enabled kext that has an executable and isn't
-`Early` in one Auxiliary kernel collection that it builds in memory, and
-the kernel loads it and starts the kexts with SIP on and nothing done in
-the guest. No kext signature or trust-cache entry is needed: the guest
-runs with developer mode force-enabled, as the `vmapple` machine reports
-it. A placed kext's `IOKitPersonalities` and `OSBundleLibraries` carry
-through, so the kernel matches, links and starts it as it would any
-Auxiliary-KC kext. A kext with no executable is read but not placed,
-whether it is `Early` or not.
+Ambrosia places every enabled kext that has an executable in one Auxiliary
+kernel collection that it builds in memory, and the kernel loads it and
+starts the kexts with SIP on and nothing done in the guest. No kext
+signature or trust-cache entry is needed: the guest runs with developer
+mode force-enabled, as the `vmapple` machine reports it. A placed kext's
+`IOKitPersonalities` and `OSBundleLibraries` carry through, so the kernel
+matches, links and starts it as it would any Auxiliary-KC kext. A kext
+with no executable is read but not placed.
+
+Ambrosia places no kext in the Boot KC. An entry with an `Early` key,
+whatever its value and whether or not it is enabled, stops the boot with
+`bad configuration: config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`,
+so that a kext meant to start before user space doesn't start later with
+nothing said.
 
 A kext's executable must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
 (linked with `-fixup_chains`) and a `_kmod_info` symbol. Its `__TEXT`
@@ -144,43 +147,8 @@ segment must come first in the file, and its other segments with contents,
 but `__LINKEDIT`, must be `__TEXT_EXEC`, `__DATA_CONST`, `__OBJC_CONST` or
 `__DATA`.
 A kext built against the macOS SDK's Kernel.framework, with no KDK, can
-meet all of this.
-
-The kernel loads the Auxiliary KC only once early user space runs. A kext
-the boot needs before then, such as one a volume's mount waits on, can be
-marked `Early`: Ambrosia places it in the Boot KC instead, with a fileset
-entry and a prelink dictionary as the collection's own kexts have, and the
-kernel finds it from its first moments
-([the boot process](boot-process.md#placing-early-kexts)). Its pointers
-join the collection's chained fixups, which the kernel's first pass
-rebases and signs. A kext in the Auxiliary KC can import what an early
-kext exports, as it imports from the Boot KC's own kexts.
-
-An early kext's segments go in what the Boot KC's own segments of the
-same names have left at their ends, from the first 4 KiB boundary past
-their used part. That room is whatever the collection's linker left: it
-differs from one macOS build to the next, and is often nothing. The
-repository's example kext,
-[`examples/hello-kext`](../examples/hello-kext/README.md), fits none of
-the five collections, from macOS 13 to 27, it was tried against. Placing
-early kexts has been booted on one build, macOS 26.6 (25G83) under TCG,
-as its contributor reported. The boot logs each
-segment's room in a `Boot KC room` line, and a kext that doesn't fit
-stops the boot with
-`boot failed: kext <id>: the Boot KC's <segment> has no room left for it`,
-naming the first collection segment it doesn't fit.
-
-An early kext's identifier must also not be one the Boot KC already has,
-or the boot stops with
-`boot failed: kext <id>: the Boot KC already has an entry with its identifier`.
-
-An early kext's recorded size, which its `kmod_info`, its prelink
-dictionary and the [handover](internals/handover.md) give, spans from its
-first segment to its last. Its segments are spread across the Boot KC, so
-that span holds the kernel's code and other kexts' too, and a lookup by
-address may attribute an address in between to the early kext.
-
-[Adding a kext](how-to/add-a-kext.md) walks through building one, and
+meet all of this. [Adding a kext](how-to/add-a-kext.md) walks through
+building one, and
 [`examples/hello-kext`](../examples/hello-kext/README.md) is a minimal kext
 to start from.
 
@@ -283,9 +251,11 @@ them, so a function shorter than 16 bytes can't be redirected. The
 redirects are made after the PAC nop pass and the `Kernel` > `Patch`
 entries, so a redirect replaces whatever those wrote in the function's
 first 16 bytes. The kext's function takes the same arguments and returns
-what the function would; it must be ready when the function is first
-called, so a function the kernel calls before user space needs an `Early`
-kext. Each redirect logs where it jumps:
+what the function would. It must be ready when the function is first
+called, and the kernel loads the Auxiliary KC only once early user space
+runs, so a function the kernel calls before then must not be redirected:
+its callers would jump into a kext the kernel hasn't loaded yet. Each
+redirect logs where it jumps:
 
 ```text
 ambrosia: redirect __ZN12ExampleClass7examineEPv -> _example_examine at 0xfffffe0028a59000
@@ -430,6 +400,8 @@ the same problems on the host, with the firmware's own parsers.
 - `bad configuration: config.plist: Graphics.DisplayNode names <name> twice`.
 - `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`:
   two enabled entries of `Kernel` > `Add` name kexts with one identifier.
+- `bad configuration: config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`:
+  an entry of `Kernel` > `Add` has an `Early` key.
 - `bad configuration: config.plist: Kernel.Add names <path>, but the bundle has no <path>/Contents/Info.plist`:
   the kext's `BundlePath` is not a kext in the bundle.
 - `bad configuration: the bundle has no <path>, which a kext's CFBundleExecutable names`:

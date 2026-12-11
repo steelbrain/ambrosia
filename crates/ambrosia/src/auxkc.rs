@@ -118,7 +118,7 @@ const FIXUP_OUTSIDE: KextError =
 /// The top-level collection segment a kext segment is coalesced into, or `None`
 /// for a segment Ambrosia does not place. `__OBJC_CONST` rides in
 /// `__DATA_CONST`.
-pub(crate) fn collseg_name(name: &str) -> Option<&'static str> {
+fn collseg_name(name: &str) -> Option<&'static str> {
     match name {
         "__TEXT" => Some("__TEXT"),
         "__TEXT_EXEC" => Some("__TEXT_EXEC"),
@@ -130,7 +130,7 @@ pub(crate) fn collseg_name(name: &str) -> Option<&'static str> {
 
 /// The segments of `k` the collection holds: those with contents, but
 /// `__LINKEDIT`, in load-command order.
-pub(crate) fn mapped<'k>(k: &'k kext::Kext<'_>) -> impl Iterator<Item = &'k kext::Segment> {
+fn mapped<'k>(k: &'k kext::Kext<'_>) -> impl Iterator<Item = &'k kext::Segment> {
     k.segments
         .iter()
         .filter(|s| s.filesize > 0 && s.name != "__LINKEDIT")
@@ -140,7 +140,7 @@ pub(crate) fn mapped<'k>(k: &'k kext::Kext<'_>) -> impl Iterator<Item = &'k kext
 /// [`size`] and [`build`] both do: its mapped segments start with the one at
 /// file offset 0, which holds its mach header, each is one the collection
 /// holds, and the `kmod_info` fields placing it writes lie in one of them.
-pub(crate) fn parse<'a>(ki: &KextInput<'a>) -> Result<kext::Kext<'a>, Error> {
+fn parse<'a>(ki: &KextInput<'a>) -> Result<kext::Kext<'a>, Error> {
     let k = kext::Kext::parse(ki.exe).map_err(|e| kext_error(ki.id, KextError::Exe(e)))?;
     if mapped(&k).next().is_none_or(|s| s.fileoff != 0) {
         return Err(kext_error(
@@ -251,14 +251,7 @@ const KC_LEVEL_AUX: u64 = 3;
 /// Encodes one `dyld_chained_ptr_64_kernel_cache_rebase` word, less its `next`
 /// field: `target`:30 (the offset the kernel adds to `basePointers[level]`),
 /// `cacheLevel`:2, `diversity`:16, `addrDiv`:1, `key`:2, `next`:12, `isAuth`:1.
-pub(crate) fn kc_word(
-    target: u64,
-    level: u64,
-    auth: bool,
-    key: u8,
-    addr_div: bool,
-    diversity: u16,
-) -> u64 {
+fn kc_word(target: u64, level: u64, auth: bool, key: u8, addr_div: bool, diversity: u16) -> u64 {
     (target & 0x3fff_ffff)
         | (level << 30)
         | (u64::from(diversity) << 32)
@@ -280,7 +273,6 @@ fn bind_target(
     symbols: &BTreeMap<String, u64>,
     exports: &BTreeMap<String, u64>,
     boot_lo: u64,
-    sibling_level: u64,
 ) -> Result<(u64, u64), KextError> {
     if let Some(&unslid) = symbols.get(name) {
         let off = unslid.checked_sub(boot_lo).ok_or(KextError::Place(
@@ -295,11 +287,10 @@ fn bind_target(
     } else if let Some(&target) = exports.get(name) {
         if target >= (1 << 30) {
             return Err(KextError::Place(
-                "a symbol it imports from another placed kext is 1 GiB or more above its \
-                 collection's base",
+                "a symbol it imports from another kext is 1 GiB or more into the Auxiliary KC",
             ));
         }
-        Ok((target, sibling_level))
+        Ok((target, KC_LEVEL_AUX))
     } else {
         Err(KextError::NoSymbol(name.into()))
     }
@@ -315,7 +306,6 @@ fn bind_word(
     exports: &BTreeMap<String, u64>,
     ordinal: u32,
     boot_lo: u64,
-    own: Own,
     auth: bool,
     key: u8,
     addr_div: bool,
@@ -324,7 +314,7 @@ fn bind_word(
     let name = k.imports.get(ordinal as usize).ok_or(KextError::Place(
         "a chained fixup binds an import it doesn't have",
     ))?;
-    let (target, level) = bind_target(name, symbols, exports, boot_lo, own.level)?;
+    let (target, level) = bind_target(name, symbols, exports, boot_lo)?;
     Ok(kc_word(target, level, auth, key, addr_div, diversity))
 }
 
@@ -336,32 +326,14 @@ struct Chain {
     slots: Vec<(u64, u64)>,
 }
 
-/// Where a kext's own pointers (and its sibling kexts' exports) point, as a
-/// kernel-cache word names it: the `cacheLevel` and the address its `target`
-/// counts from. The Auxiliary KC's are level 3 from 0 (it is linked at zero);
-/// a kext placed in the Boot KC's are level 0 from the Boot KC's base.
-#[derive(Clone, Copy)]
-pub(crate) struct Own {
-    pub(crate) level: u64,
-    pub(crate) base: u64,
-}
-
-/// The Auxiliary KC's own pointers.
-const OWN_AUX: Own = Own {
-    level: KC_LEVEL_AUX,
-    base: 0,
-};
-
 /// One kext's fixups, as (slot's collection file offset, word without
-/// `next`), for [`build_chain`]. `exports` gives sibling kexts' exports as
-/// targets counted from `own.base`.
-pub(crate) fn kext_fixups(
+/// `next`), for [`build_chain`].
+fn kext_fixups(
     p: &Placement,
     k: &kext::Kext<'_>,
     symbols: &BTreeMap<String, u64>,
     exports: &BTreeMap<String, u64>,
     boot_lo: u64,
-    own: Own,
 ) -> Result<Vec<(u64, u64)>, KextError> {
     let mut fx = Vec::with_capacity(k.fixups.len());
     for f in &k.fixups {
@@ -369,7 +341,7 @@ pub(crate) fn kext_fixups(
         let word = match f.kind {
             kext::Kind::Rebase { target } => {
                 let t = place_off(p, target).ok_or(FIXUP_OUTSIDE)?.0;
-                kc_word(own_target(t, own)?, own.level, false, 0, false, 0)
+                kc_word(aux_target(t)?, KC_LEVEL_AUX, false, 0, false, 0)
             }
             kext::Kind::AuthRebase {
                 target,
@@ -378,25 +350,18 @@ pub(crate) fn kext_fixups(
                 diversity,
             } => {
                 let t = place_off(p, target).ok_or(FIXUP_OUTSIDE)?.0;
-                kc_word(
-                    own_target(t, own)?,
-                    own.level,
-                    true,
-                    key,
-                    addr_div,
-                    diversity,
-                )
+                kc_word(aux_target(t)?, KC_LEVEL_AUX, true, key, addr_div, diversity)
             }
-            kext::Kind::Bind { ordinal } => bind_word(
-                k, symbols, exports, ordinal, boot_lo, own, false, 0, false, 0,
-            )?,
+            kext::Kind::Bind { ordinal } => {
+                bind_word(k, symbols, exports, ordinal, boot_lo, false, 0, false, 0)?
+            }
             kext::Kind::AuthBind {
                 ordinal,
                 key,
                 addr_div,
                 diversity,
             } => bind_word(
-                k, symbols, exports, ordinal, boot_lo, own, true, key, addr_div, diversity,
+                k, symbols, exports, ordinal, boot_lo, true, key, addr_div, diversity,
             )?,
         };
         fx.push((pos, word));
@@ -404,14 +369,15 @@ pub(crate) fn kext_fixups(
     Ok(fx)
 }
 
-/// A placed address as a kernel-cache `target`: its offset from `own.base`,
-/// which must fit the word's 30 bits.
-fn own_target(va: u64, own: Own) -> Result<u64, KextError> {
-    va.checked_sub(own.base)
-        .filter(|&t| t < (1 << 30))
-        .ok_or(KextError::Place(
-            "a pointer of it is not within 1 GiB above its kernel collection's base",
-        ))
+/// A placed address in the Auxiliary KC, which is linked at zero, as a
+/// kernel-cache `target`: it must fit the word's 30 bits.
+fn aux_target(va: u64) -> Result<u64, KextError> {
+    if va >= (1 << 30) {
+        return Err(KextError::Place(
+            "a pointer of it is 1 GiB or more into the Auxiliary KC",
+        ));
+    }
+    Ok(va)
 }
 
 /// Builds the collection's chained-fixups table (`LC_DYLD_CHAINED_FIXUPS`
@@ -438,9 +404,7 @@ fn build_chain(
     // Every kext fixup as (slot's collection file offset, word without `next`).
     let mut fx: Vec<(u64, u64)> = Vec::new();
     for &(id, p, k) in kexts {
-        fx.extend(
-            kext_fixups(p, k, symbols, exports, boot_lo, OWN_AUX).map_err(|e| kext_error(id, e))?,
-        );
+        fx.extend(kext_fixups(p, k, symbols, exports, boot_lo).map_err(|e| kext_error(id, e))?);
     }
     fx.sort_unstable_by_key(|&(pos, _)| pos);
 
@@ -912,30 +876,6 @@ mod tests {
     /// Boot KC base), then against a sibling placed kext's exports (cacheLevel 3,
     /// the export's collection address), and errors when neither has it.
     #[test]
-    fn binds_to_an_early_kexts_export_at_level_0() {
-        // An Auxiliary KC kext importing a symbol an early kext exports: the
-        // export, unslid in the Boot KC, joins the Boot KC's symbols, so the
-        // bind is a level-0 offset from its base. A name the collection
-        // already defines keeps its definition.
-        let boot_lo = 0xffff_fe00_0700_0000;
-        let mut symbols = BTreeMap::new();
-        symbols.insert("_shared".to_string(), boot_lo + 0x40);
-        let mut early = BTreeMap::new();
-        early.insert("_early_export".to_string(), boot_lo + 0x9000);
-        early.insert("_shared".to_string(), boot_lo + 0xa000);
-        crate::bootkc::add_exports(&mut symbols, &early);
-        let siblings = BTreeMap::new();
-        assert_eq!(
-            bind_target("_early_export", &symbols, &siblings, boot_lo, KC_LEVEL_AUX),
-            Ok((0x9000, KC_LEVEL_BOOT))
-        );
-        assert_eq!(
-            bind_target("_shared", &symbols, &siblings, boot_lo, KC_LEVEL_AUX),
-            Ok((0x40, KC_LEVEL_BOOT))
-        );
-    }
-
-    #[test]
     fn bind_target_boot_then_sibling_exports() {
         let boot_lo = 0xffff_fe00_0700_0000;
         let mut symbols = BTreeMap::new();
@@ -950,34 +890,34 @@ mod tests {
 
         // Boot-KC symbol -> (offset from boot_lo, level 0).
         assert_eq!(
-            bind_target("_IOLog", &symbols, &exports, boot_lo, KC_LEVEL_AUX).unwrap(),
+            bind_target("_IOLog", &symbols, &exports, boot_lo).unwrap(),
             (0x1234, KC_LEVEL_BOOT)
         );
         // Sibling export -> (collection address, level 3).
         assert_eq!(
-            bind_target(export, &symbols, &exports, boot_lo, KC_LEVEL_AUX).unwrap(),
+            bind_target(export, &symbols, &exports, boot_lo).unwrap(),
             (0x8764, KC_LEVEL_AUX)
         );
         // Boot KC wins a name collision.
         assert_eq!(
-            bind_target("_shared", &symbols, &exports, boot_lo, KC_LEVEL_AUX).unwrap(),
+            bind_target("_shared", &symbols, &exports, boot_lo).unwrap(),
             (0x40, KC_LEVEL_BOOT)
         );
         // Neither has it.
         assert!(matches!(
-            bind_target("_missing", &symbols, &exports, boot_lo, KC_LEVEL_AUX),
+            bind_target("_missing", &symbols, &exports, boot_lo),
             Err(KextError::NoSymbol(_))
         ));
         // A kernel symbol below the Boot KC base is rejected, not wrapped.
         symbols.insert("_below".to_string(), boot_lo - 8);
         assert!(matches!(
-            bind_target("_below", &symbols, &exports, boot_lo, KC_LEVEL_AUX),
+            bind_target("_below", &symbols, &exports, boot_lo),
             Err(KextError::Place(_))
         ));
         // Targets must fit the 30-bit kernel-cache target field.
         exports.insert("_far".to_string(), 1 << 30);
         assert!(matches!(
-            bind_target("_far", &symbols, &exports, boot_lo, KC_LEVEL_AUX),
+            bind_target("_far", &symbols, &exports, boot_lo),
             Err(KextError::Place(_))
         ));
     }
