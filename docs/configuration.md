@@ -52,7 +52,9 @@ whose `config.plist` starts the example graphics driver module
 ## config.plist
 
 An XML property list whose top level is a dictionary. Binary property lists
-are not read. Every key is optional, and keys not listed here are ignored.
+are not read. Every top-level key is optional. Within an entry of
+`Kernel` > `Add`, `Patch` or `Redirect`, the keys marked required below
+must be there. Keys not listed here are ignored.
 Integers may be decimal or `0x` hexadecimal, and `<data>` is base64.
 
 ```xml
