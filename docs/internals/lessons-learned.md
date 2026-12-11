@@ -1,9 +1,9 @@
 # Lessons learned
 
-Booting macOS without Apple's firmware took finding out many things that
-no document states. Many showed up as a boot that hung with nothing on the
-serial port. This page records each one as a fact with its reason, so that
-the next person changing the boot, or writing a firmware or a VMM for
+Booting macOS without Apple's firmware depends on many facts that no
+document states. Getting one wrong usually shows as a boot that hangs with
+nothing on the serial port. This page records each one with its reason, so
+that the next person changing the boot, or writing a firmware or a VMM for
 macOS guests, doesn't have to find it again. Each names the code that acts
 on it.
 
@@ -37,9 +37,10 @@ definition winning a duplicate (`Header::all_symbols` in `macho.rs`).
 **Leave the Auxiliary KC's pointers unsigned.** The kernel's deferred
 loader walks the collection's chained fixups, adds the base of the
 collection each word names, and signs every authenticated slot itself.
-With the pointers signed in advance, the loader authenticated pointers it
-had never signed, and the kext's start trapped (FEAT_FPAC). So the slots are written as raw `DYLD_CHAINED_PTR_64_KERNEL_CACHE`
-words (`build_chain` in `auxkc.rs`).
+Pointers signed in advance are authenticated by a loader that never signed
+them, and the kext's start traps (FEAT_FPAC). So the slots are written as
+raw `DYLD_CHAINED_PTR_64_KERNEL_CACHE` words (`build_chain` in
+`auxkc.rs`).
 
 **Link the Auxiliary KC at zero.** The kernel adds the collection's load
 address, which it takes from `/chosen/memory-map`'s `AuxKC-mach_header`,
@@ -170,12 +171,12 @@ the instruction from guest memory. Ambrosia's own device accesses are
 plain loads and stores, which carry a syndrome, so it needs no such
 decoding.
 
-**RAM had to move to 4 GiB for a 1 GiB BAR to fit.** The kernel places
+**RAM starts at 4 GiB so that a 1 GiB BAR fits.** The kernel places
 every BAR below 4 GiB, 64-bit prefetchable ones included: its PCI
 configurator clears the flag that would lift a 64-bit BAR's limit before
 its first pass, and a window above 4 GiB goes unused. A BAR is aligned to
 its size, and with RAM at 0x70000000 no 1 GiB-aligned gigabyte below 4 GiB
-was free. With RAM at 4 GiB and the PCIe window up to it, the kernel puts a
+is free. With RAM at 4 GiB and the PCIe window up to it, the kernel puts a
 1 GiB BAR at 0x80000000 (`pcie_window` in `tree.rs`).
 
 **Don't stretch `/arm-io`'s range; add one.** A device's memory is its BAR
