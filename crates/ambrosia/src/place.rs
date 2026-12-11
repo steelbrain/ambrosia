@@ -153,7 +153,7 @@ pub(crate) fn place_one(
     // Re-encode the kext's cross-segment `adrp`+`add`/`ldr` pairs: the segments
     // land at new relative distances, so a page reference the compiler computed
     // for the kext's own layout no longer reaches.
-    relink_adrp(new, p, k)?;
+    relink_adrp(new, p, &k.segments)?;
     // kmod_info.address and .size describe the kext's code to the kernel. A
     // prelinked kext carries its unslid link address here; the kernel slides
     // it. The fields are at +0x9c (address) and +0xa4 (size) in the packed
@@ -181,22 +181,30 @@ pub(crate) fn place_one(
 /// `str` adds the in-page offset. Only the page needs re-encoding: it maps
 /// through the placement to its collection page, and the collection's load
 /// slide then cancels (both sides are page-relative). The companion offset is
-/// left alone — every segment lands 16 KiB-aligned, so an address's low 12 bits
-/// are preserved and the companion still reaches. This needs no pairing of the
-/// `adrp` with its companion, which a compiler may schedule far away or past a
-/// branch; pointer references, by contrast, are the chained fixups, applied
-/// separately. An `adrp` whose page is not in one of the kext's placed segments
-/// is left unchanged.
-fn relink_adrp(new: &mut [u8], p: &Placement, k: &kext::Kext<'_>) -> Result<(), KextError> {
-    for seg in k
-        .segments
+/// left alone — every segment keeps its offset in a 4 KiB page, so an
+/// address's low 12 bits are preserved and the companion still reaches. This
+/// needs no pairing of the `adrp` with its companion, which a compiler may
+/// schedule far away or past a branch; pointer references, by contrast, are the
+/// chained fixups, applied separately. An `adrp` whose page is not in one of
+/// the kext's placed segments is left unchanged.
+///
+/// Only the bytes copied for a segment are its code: a kext packed into the
+/// Boot KC's free tails gets its segment's contents, less than the file's
+/// whole pages, and what follows them is the collection's own.
+fn relink_adrp(new: &mut [u8], p: &Placement, segments: &[kext::Segment]) -> Result<(), KextError> {
+    for seg in segments
         .iter()
         .filter(|s| s.initprot & 4 != 0 && s.filesize > 0)
     {
-        let (base_va, base_pos) = place_off(p, seg.vmaddr).ok_or(KextError::Place(
-            "an executable segment of it is not one Ambrosia places",
-        ))?;
-        let code = span_mut(new, base_pos, seg.filesize).ok_or(SEGMENT_OUTSIDE)?;
+        let placed = p
+            .segs
+            .iter()
+            .find(|s| s.fileoff == seg.fileoff)
+            .ok_or(KextError::Place(
+                "an executable segment of it is not one Ambrosia places",
+            ))?;
+        let (base_va, base_pos) = (placed.va, placed.pos);
+        let code = span_mut(new, base_pos, placed.filesize).ok_or(SEGMENT_OUTSIDE)?;
         for (i, word) in code.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let i = 4 * i as u64;
             let w = u32::from_le_bytes(*word);
@@ -354,5 +362,44 @@ mod tests {
         assert_eq!(place_off(&p, 0x28000 + 0x1c000), None);
         // Below the segment is out of range.
         assert_eq!(place_off(&p, 0x27fff), None);
+    }
+
+    /// The `adrp` pass re-encodes the bytes copied for a segment and nothing
+    /// past them: a kext packed into a free tail has fewer bytes placed than
+    /// its file's whole page, and what follows is the collection's own code.
+    #[test]
+    fn relink_adrp_stays_in_the_copied_bytes() {
+        let exec = kext::Segment {
+            name: "__TEXT_EXEC".into(),
+            vmaddr: 0x4000,
+            vmsize: 0x4000,
+            fileoff: 0x4000,
+            filesize: 0x4000,
+            initprot: 5,
+            extent: 0x10,
+        };
+        let seg = |fileoff, pos, va| Seg {
+            fileoff,
+            filesize: 0x10,
+            vmsize: 0x10,
+            pos,
+            va,
+        };
+        let p = Placement {
+            segs: vec![seg(0x4000, 0x1000, 0x9000), seg(0x8000, 0x3000, 0xb000)],
+            load_addr: 0x9000,
+            code_size: 0x2010,
+            kmod_addr: 0xb000,
+        };
+        // adrp x0, the page 4 pages on: the kext's data at 0x8000.
+        let adrp = 0x9000_0020u32.to_le_bytes();
+        let mut new = vec![0u8; 0x4000];
+        new[0x1000..0x1004].copy_from_slice(&adrp);
+        // The same word just past the 16 bytes placed, as if collection code.
+        new[0x1010..0x1014].copy_from_slice(&adrp);
+        relink_adrp(&mut new, &p, &[exec]).unwrap();
+        // The kext's own adrp now reaches its data's placed page, 2 pages on.
+        assert_eq!(new[0x1000..0x1004], 0xd000_0000u32.to_le_bytes());
+        assert_eq!(new[0x1010..0x1014], adrp);
     }
 }

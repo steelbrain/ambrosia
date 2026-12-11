@@ -91,10 +91,12 @@ pointing at the kext's slot would drop the page's own (`join_chains` in
 
 **Re-encode `adrp` after moving segments.** Merging segments moves a
 kext's code and data to new distances from each other, so every
-page-relative `adrp` the compiler computed is off. Each segment lands on a
-16 KiB boundary, so only the page immediate changes, and the `add` or
-`ldr` that carries the low 12 bits stays right wherever the compiler put it
-(`relink_adrp` in `place.rs`).
+page-relative `adrp` the compiler computed is off. Each segment keeps its
+offset in a 4 KiB page, so only the page immediate changes, and the `add`
+or `ldr` that carries the low 12 bits stays right wherever the compiler put
+it. Only the bytes placed for a segment are scanned: an early kext's
+segment gets its contents, less than the file's whole pages, and what
+follows them is the Boot KC's own code (`relink_adrp` in `place.rs`).
 
 **Two UUIDs must match.** The kernel reads the Auxiliary KC's identity from
 its `LC_UUID` and, as it registers the collection, from the prelink info's
