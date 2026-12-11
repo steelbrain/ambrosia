@@ -103,6 +103,11 @@ pub enum Error {
     NoRoom,
     /// A patch names an entry the kernel collection doesn't have.
     NoEntry(String),
+    /// A segment the PAC nop pass or a patch reads is not all within the
+    /// kernel collection's unpacked bytes: the identifier of the entry it
+    /// belongs to, or `None` for one of the collection's own segments, and
+    /// the segment's name.
+    SegmentOutside(Option<String>, String),
     /// A patch with an `Expect` replaced a number of matches other than the
     /// number it requires: the entry's identifier, the number required, and
     /// the number replaced.
@@ -153,6 +158,15 @@ impl fmt::Display for Error {
             Error::NoEntry(id) => write!(
                 f,
                 "Kernel.Patch names {id}, which is not an entry of the kernel collection"
+            ),
+            Error::SegmentOutside(None, segment) => write!(
+                f,
+                "the kernel collection's segment {segment} is not within its unpacked bytes"
+            ),
+            Error::SegmentOutside(Some(id), segment) => write!(
+                f,
+                "the kernel collection's entry {id} has a segment {segment} that is not \
+                 within the collection's unpacked bytes"
             ),
             Error::PatchExpect { id, expect, done } => write!(
                 f,
@@ -250,6 +264,24 @@ fn video(display: Option<&Framebuffer>, vram_at: u64) -> Video {
             depth: FB_DEPTH,
         },
     }
+}
+
+/// The bytes of segment `s` in `kc`, the collection unpacked with its lowest
+/// address `lo` at its start. A segment not all within `kc` is an error that
+/// names it and `entry`, the entry it belongs to, if any.
+fn segment_bytes<'k>(
+    kc: &'k mut [u8],
+    lo: u64,
+    s: &macho::Segment,
+    entry: Option<&str>,
+) -> Result<&'k mut [u8], Error> {
+    let at = s.vmaddr.checked_sub(lo).map(usize::try_from);
+    let len = usize::try_from(s.vmsize);
+    match (at, len) {
+        (Some(Ok(at)), Ok(len)) => at.checked_add(len).and_then(|end| kc.get_mut(at..end)),
+        _ => None,
+    }
+    .ok_or_else(|| Error::SegmentOutside(entry.map(String::from), s.name.clone()))
 }
 
 fn payload<'a>(name: &'static str, file: &'a [u8]) -> Result<Payload<'a>, Error> {
@@ -577,15 +609,7 @@ pub fn prepare(
     // The PAC spins are in the collection's executable segments.
     let mut spins = 0;
     for s in h.segments.iter().filter(|s| s.initprot & 4 != 0) {
-        let Some(at) = s.vmaddr.checked_sub(lo).map(|a| a as usize) else {
-            continue;
-        };
-        if let Some(code) = at
-            .checked_add(s.vmsize as usize)
-            .and_then(|end| kc.get_mut(at..end))
-        {
-            spins += pac::skip_spins(code);
-        }
+        spins += pac::skip_spins(segment_bytes(kc, lo, s, None)?);
     }
     log(format_args!("{spins} PAC spins made nops"));
 
@@ -610,10 +634,8 @@ pub fn prepare(
                 n if done < n => n - done,
                 _ => break,
             };
-            let at = s.vmaddr.wrapping_sub(lo) as usize;
-            if let Some(bytes) = kc.get_mut(at..at.saturating_add(s.vmsize as usize)) {
-                done += config::apply(p, bytes, limit);
-            }
+            let bytes = segment_bytes(kc, lo, s, Some(&p.identifier))?;
+            done += config::apply(p, bytes, limit);
         }
         log(format_args!("patch for {}: {done} replaced", p.identifier));
         if let Some(expect) = p.expect
@@ -982,15 +1004,7 @@ pub fn prepare_restore(
     // installed system's are.
     let mut spins = 0;
     for s in h.segments.iter().filter(|s| s.initprot & 4 != 0) {
-        let Some(at) = s.vmaddr.checked_sub(lo).map(|a| a as usize) else {
-            continue;
-        };
-        if let Some(code) = at
-            .checked_add(s.vmsize as usize)
-            .and_then(|end| kc.get_mut(at..end))
-        {
-            spins += pac::skip_spins(code);
-        }
+        spins += pac::skip_spins(segment_bytes(kc, lo, s, None)?);
     }
     log(format_args!("{spins} PAC spins made nops"));
 
@@ -1455,6 +1469,52 @@ mod tests {
         assert_eq!(
             Error::Populate(tree::Error::DisplayNodeTaken(1)).to_string(),
             "/arm-io already has a node with display 1's name in Graphics.DisplayNode"
+        );
+    }
+
+    #[test]
+    fn a_segment_outside_the_collection_is_named() {
+        let mut kc = alloc::vec![0u8; 0x3000];
+        let seg = |name: &str, vmaddr: u64, vmsize: u64| macho::Segment {
+            name: name.into(),
+            vmaddr,
+            vmsize,
+            fileoff: 0,
+            filesize: vmsize,
+            initprot: 5,
+        };
+        // A segment ending at the collection's end is within it.
+        let s = seg("__TEXT_EXEC", BASE + 0x1000, 0x2000);
+        assert_eq!(
+            segment_bytes(&mut kc, BASE, &s, None).unwrap().len(),
+            0x2000
+        );
+        // One that runs past the end, starts below the lowest address, or
+        // whose end overflows is outside, and the error names it.
+        for s in [
+            seg("__TEXT_EXEC", BASE + 0x1000, 0x2001),
+            seg("__TEXT_EXEC", BASE - 0x1000, 0x1000),
+            seg("__TEXT_EXEC", BASE + 0x1000, u64::MAX),
+        ] {
+            assert_eq!(
+                segment_bytes(&mut kc, BASE, &s, None).unwrap_err(),
+                Error::SegmentOutside(None, "__TEXT_EXEC".into())
+            );
+        }
+        let s = seg("__DATA", BASE + 0x4000, 0x1000);
+        let e = segment_bytes(&mut kc, BASE, &s, Some("com.example.k")).unwrap_err();
+        assert_eq!(
+            e,
+            Error::SegmentOutside(Some("com.example.k".into()), "__DATA".into())
+        );
+        assert_eq!(
+            e.to_string(),
+            "the kernel collection's entry com.example.k has a segment __DATA that is not \
+             within the collection's unpacked bytes"
+        );
+        assert_eq!(
+            Error::SegmentOutside(None, "__TEXT_EXEC".into()).to_string(),
+            "the kernel collection's segment __TEXT_EXEC is not within its unpacked bytes"
         );
     }
 

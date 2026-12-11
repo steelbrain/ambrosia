@@ -327,7 +327,8 @@ Ambrosia replaces each `cbnz x0, .` (0xb5000000) that directly follows an
 `hvc #0` (0xd4000002) in the collection's executable segments with a `nop`
 (0xd503201f) ([`pac.rs`](../crates/ambrosia/src/pac.rs)). The kernels of
 14.6.1 to 27.2.1 have 19 such sites; those of 12.6 and 13.6 have none, and
-the pass changes nothing there.
+the pass changes nothing there. An executable segment that isn't all within
+the unpacked collection stops the boot with a line that names it.
 
 ```text
 ambrosia: 19 PAC spins made nops
@@ -343,7 +344,9 @@ collection entry it names, but `__LINKEDIT`
 ([configuration](configuration.md#kernel--patch)). Each logs how many
 matches it replaced. A patch with an `Expect` that replaces a different
 number stops the boot, so a patch that must land fails loudly on a kernel
-collection it no longer fits rather than booting unpatched.
+collection it no longer fits rather than booting unpatched. A segment of
+the entry that isn't all within the unpacked collection stops the boot
+with a line that names the entry and the segment.
 
 ## Placing the kexts
 

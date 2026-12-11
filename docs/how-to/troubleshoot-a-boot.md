@@ -146,6 +146,11 @@ read but couldn't be laid out:
 
 - `Kernel.Patch names <id>, which is not an entry of the kernel collection`:
   a patch's `Identifier` names no entry of the kernel collection.
+- `the kernel collection's segment <name> is not within its unpacked bytes`,
+  or `the kernel collection's entry <id> has a segment <name> that is not
+  within the collection's unpacked bytes`: an executable segment the PAC
+  nop pass reads, or a segment of an entry a patch names, lies outside the
+  collection. The kernel collection is damaged.
 - `Kernel.Redirect <symbol> -> <to>: ...`: a redirect can't be made, for
   the reason the line gives: its entry, its symbol or its target is
   missing, or the jump wouldn't fit the function

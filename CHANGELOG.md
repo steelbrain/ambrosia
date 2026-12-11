@@ -35,6 +35,12 @@ release's image is published with the release.
   none or how many, as `the main container has no System volume` or
   `the iBoot system container has 2 Preboot volumes, not one`
   ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
+- An executable segment of the kernel collection, or a segment of an entry
+  a patch names, that isn't all within the unpacked collection stops the
+  boot with a line that names it, such as
+  `the kernel collection's segment <name> is not within its unpacked bytes`,
+  rather than skipping it
+  ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
 
 ## 0.1.3 - Restore boot and multiple displays
 
