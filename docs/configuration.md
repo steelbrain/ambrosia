@@ -7,9 +7,10 @@ no graphics driver module.
 
 ## The bundle
 
-A bundle is a cpio archive in the "newc" format whose first file is
-`config.plist`. The other files are whatever the configuration names, by
-their paths in the archive:
+A bundle is a cpio archive in the "newc" format that holds
+`config.plist`. Ambrosia finds it by that path, wherever it is in the
+archive; `ambrosia-bundle create` writes it first. The other files are
+whatever the configuration names, by their paths in the archive:
 
 ```text
 config.plist
@@ -379,7 +380,6 @@ A bundle or configuration Ambrosia can't use stops the boot before the
 disks are read, with one of these lines. `ambrosia-bundle check` finds
 the same problems on the host, with the firmware's own parsers.
 
-- `bad configuration bundle: the archive's first file is not config.plist`.
 - `bad configuration bundle: the archive member at byte <n> has no newc header`,
   `... runs past the end of the bundle's space` or
   `... has a path that is not UTF-8`: the archive member at byte offset `<n>`

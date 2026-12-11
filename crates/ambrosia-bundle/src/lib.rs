@@ -1,6 +1,6 @@
 //! Builds, checks and lists Ambrosia's configuration bundles: cpio archives
-//! in the "newc" format whose first file is config.plist, which QEMU's
-//! generic loader puts in the guest's RAM at 0x120000000.
+//! in the "newc" format that hold config.plist, which QEMU's generic loader
+//! puts in the guest's RAM at 0x120000000.
 //!
 //! [`create`] writes a bundle the same way every time and checks it before
 //! giving it; [`check`] checks one that exists. Both read the archive with

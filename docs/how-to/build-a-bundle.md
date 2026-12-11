@@ -2,7 +2,7 @@
 
 This guide builds a configuration bundle that adds a kext and starts a
 graphics driver module, checks it, and boots a guest with it. A bundle is a
-cpio archive with `config.plist` first, which QEMU loads into the guest's
+cpio archive that holds `config.plist`, which QEMU loads into the guest's
 RAM for Ambrosia to read. [Configuration](../configuration.md) describes
 every key `config.plist` may hold.
 

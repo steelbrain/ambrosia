@@ -105,8 +105,7 @@ runs, and QEMU keeps running until it is stopped.
 [Configuration](../configuration.md#errors) explains each, and
 `ambrosia-bundle check` finds the same problems on the host.
 
-- `bad configuration bundle: ...`: the archive can't be read, or its first
-  file isn't `config.plist`.
+- `bad configuration bundle: ...`: the archive can't be read.
 - `bad configuration: ...`: `config.plist` or a kext's Info.plist can't be
   read, a key is wrong, or a file it names isn't in the bundle. The error
   names the key's path or the file.

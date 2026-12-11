@@ -1,7 +1,7 @@
 # ambrosia-bundle
 
 A command-line tool that builds, checks and lists Ambrosia's configuration
-bundles. A bundle is a cpio archive in the "newc" format whose first file is
+bundles. A bundle is a cpio archive in the "newc" format that holds
 `config.plist`. QEMU's generic loader puts it in the guest's RAM at
 0x120000000, where Ambrosia reads it
 ([configuration](../../docs/configuration.md)).

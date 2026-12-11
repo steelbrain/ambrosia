@@ -10,8 +10,9 @@
 
 use alloc::vec::Vec;
 
-/// The file every bundle starts with. Its being first tells a bundle from
-/// whatever else RAM holds.
+/// The path of a configuration bundle's configuration. Ambrosia finds it by
+/// this path wherever it is in the archive; `ambrosia-bundle create` writes
+/// it first.
 pub const CONFIG: &str = "config.plist";
 
 /// The most bytes a bundle may take: the 512 MiB from 0x120000000, where
@@ -37,7 +38,7 @@ pub struct File<'a> {
 #[derive(Debug)]
 pub struct Bundle<'a> {
     /// The regular files, in the archive's order. A configuration bundle
-    /// leads with `config.plist`; a restore bundle holds the restore members.
+    /// holds `config.plist`; a restore bundle holds the restore members.
     pub files: Vec<File<'a>>,
     /// The archive's length, through its trailer.
     pub len: usize,
