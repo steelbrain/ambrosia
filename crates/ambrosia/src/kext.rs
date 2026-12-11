@@ -14,8 +14,8 @@
 use crate::bytes;
 use crate::macho::{
     LC_CODE_SIGNATURE, LC_DATA_IN_CODE, LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE,
-    LC_FUNCTION_STARTS, LC_SEGMENT_64, LC_SEGMENT_SPLIT_INFO, LC_SYMTAB, MH_KEXT_BUNDLE,
-    MH_MAGIC_64,
+    LC_FILESET_ENTRY, LC_FUNCTION_STARTS, LC_SEGMENT_64, LC_SEGMENT_SPLIT_INFO, LC_SYMTAB,
+    LC_UNIXTHREAD, MH_KEXT_BUNDLE, MH_MAGIC_64,
 };
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -46,6 +46,10 @@ pub enum Error {
         /// What the load commands take.
         commands: u64,
     },
+    /// A load command no kext has, which the message names: an
+    /// `LC_UNIXTHREAD`, an entry point, or an `LC_FILESET_ENTRY`, a member
+    /// of a set of files. The static linker writes neither in a kext.
+    NotKextCommand(&'static str),
     /// The Mach-O header and load commands don't lie in the file bytes of a
     /// segment at file offset 0, from which placing the kext copies them.
     HeaderOutside,
@@ -117,6 +121,10 @@ impl fmt::Display for Error {
                 f,
                 "the executable's header gives its load commands {sizeofcmds} bytes, but they \
                  take {commands}"
+            ),
+            Error::NotKextCommand(cmd) => write!(
+                f,
+                "the executable has an {cmd} load command, which a kext doesn't have"
             ),
             Error::HeaderOutside => f.write_str(
                 "the executable's header and load commands are not in a segment at file offset 0",
@@ -390,6 +398,10 @@ impl<'a> Kext<'a> {
                     }
                     segments.push(s);
                 }
+                // A kext has no entry point and is no set of files; the
+                // placed header keeps its commands for the kernel to read.
+                LC_UNIXTHREAD => return Err(Error::NotKextCommand("LC_UNIXTHREAD")),
+                LC_FILESET_ENTRY => return Err(Error::NotKextCommand("LC_FILESET_ENTRY")),
                 LC_DYLD_CHAINED_FIXUPS => {
                     chained = Some((u32_at(d, at + 8)? as usize, u32_at(d, at + 12)? as usize));
                 }
@@ -767,6 +779,30 @@ pub(crate) mod tests {
         ]);
         let k = Kext::parse(&d).unwrap();
         assert_eq!(k.data_in_code, [(0x100, 0x108), (0x400, 4)]);
+    }
+
+    /// A kext with an `LC_UNIXTHREAD` or an `LC_FILESET_ENTRY` is refused,
+    /// whatever the command holds: the static linker writes neither in a
+    /// kext.
+    #[test]
+    fn a_thread_or_fileset_entry_command_is_refused() {
+        // The fixture's LC_DYLD_CHAINED_FIXUPS at 176 and LC_SYMTAB at 192,
+        // each turned into one of the two.
+        for (at, cmd, name) in [
+            (192, LC_UNIXTHREAD, "LC_UNIXTHREAD"),
+            (176, LC_FILESET_ENTRY, "LC_FILESET_ENTRY"),
+        ] {
+            let mut d = kext();
+            d[at..at + 4].copy_from_slice(&cmd.to_le_bytes());
+            let e = Kext::parse(&d).map(|_| ()).unwrap_err();
+            assert_eq!(e, Error::NotKextCommand(name));
+            assert_eq!(
+                e.to_string(),
+                alloc::format!(
+                    "the executable has an {name} load command, which a kext doesn't have"
+                )
+            );
+        }
     }
 
     /// A header whose sizeofcmds isn't what the load commands take, smaller,

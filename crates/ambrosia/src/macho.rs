@@ -47,7 +47,7 @@ pub(crate) const MH_DYLIB_IN_CACHE: u32 = 0x8000_0000;
 
 // Load commands, by their `cmd`.
 pub(crate) const LC_SYMTAB: u32 = 0x2;
-const LC_UNIXTHREAD: u32 = 0x5;
+pub(crate) const LC_UNIXTHREAD: u32 = 0x5;
 pub(crate) const LC_DYSYMTAB: u32 = 0xb;
 pub(crate) const LC_SEGMENT_64: u32 = 0x19;
 pub(crate) const LC_UUID: u32 = 0x1b;

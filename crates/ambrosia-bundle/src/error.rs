@@ -297,6 +297,9 @@ impl fmt::Display for Error {
                         "its header's sizeofcmds is {sizeofcmds} bytes, but its load commands \
                          take {commands}; the firmware and the kernel read the header by it"
                     ),
+                    kext::Error::NotKextCommand(cmd) => format!(
+                        "it has an {cmd} load command, which the static linker writes in no kext"
+                    ),
                     kext::Error::HeaderOutside => {
                         "its header and load commands are not in a segment at file offset 0, \
                          where the static linker puts them, at the start of __TEXT"

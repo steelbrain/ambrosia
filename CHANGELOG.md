@@ -62,6 +62,15 @@ release's image is published with the release.
   later, with a line about the kernel collection, and one that gave more
   was placed as it was
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A kext whose executable has an `LC_UNIXTHREAD` or `LC_FILESET_ENTRY`
+  load command stops the boot with
+  `kext <id>: the executable has an <command> load command, which a kext doesn't have`,
+  and `ambrosia-bundle` refuses it, since the static linker writes neither
+  in a kext. One whose arm64 thread command was too short for its state or
+  gave an entry point in none of its placed segments, or whose fileset
+  entry's name lay past the command, stopped later with a line about the
+  kernel collection, and any other was placed
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - A kernel collection one of whose members has a `sizeofcmds` that runs
   past the end of the collection, load commands that run past its
   `sizeofcmds`, or an `LC_SYMTAB` too short for its fields stops a boot

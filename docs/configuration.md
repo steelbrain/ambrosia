@@ -147,7 +147,8 @@ so that a kext meant to start before user space doesn't start later with
 nothing said.
 
 A kext's executable must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
-(linked with `-fixup_chains`) and a `_kmod_info` symbol. Its `__TEXT`
+(linked with `-fixup_chains`), a `_kmod_info` symbol, and no
+`LC_UNIXTHREAD` or `LC_FILESET_ENTRY` load command. Its `__TEXT`
 segment must come first in the file, and its other segments with contents,
 but `__LINKEDIT`, must be `__TEXT_EXEC`, `__DATA_CONST`, `__OBJC_CONST` or
 `__DATA`. Each of those segments must sit at a file offset equal to its
@@ -178,6 +179,8 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
   - `a load command, table or name in the executable runs past its end`
   - `a load command in the executable is too short for what it holds`
   - `the executable's header gives its load commands <n> bytes, but they take <m>`
+  - `the executable has an <command> load command, which a kext doesn't have`,
+    where `<command>` is `LC_UNIXTHREAD` or `LC_FILESET_ENTRY`
   - `the executable's header and load commands are not in a segment at file offset 0`
   - `a segment's contents run past the end of the executable or are larger than the segment, or the segment ends past the top of the address space`
   - `segment <name> is at file offset <offset> but address <address>; Ambrosia places only segments whose file offset is their address`
