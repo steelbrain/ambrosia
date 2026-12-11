@@ -157,8 +157,9 @@ their used part. That room is whatever the collection's linker left: it
 differs from one macOS build to the next, and is often nothing. The
 repository's example kext,
 [`examples/hello-kext`](../examples/hello-kext/README.md), fits none of
-the five collections, from macOS 13 to 27, it was tried against. Placing early kexts has been booted on one build, macOS 26.6
-(25G83) under TCG, as its contributor reported. The boot logs each
+the five collections, from macOS 13 to 27, it was tried against. Placing
+early kexts has been booted on one build, macOS 26.6 (25G83) under TCG,
+as its contributor reported. The boot logs each
 segment's room in a `Boot KC room` line, and a kext that doesn't fit
 stops the boot with
 `boot failed: kext <id>: the Boot KC's <segment> has no room left for it`,
@@ -178,6 +179,40 @@ address may attribute an address in between to the early kext.
 [Adding a kext](how-to/add-a-kext.md) walks through building one, and
 [`examples/hello-kext`](../examples/hello-kext/README.md) is a minimal kext
 to start from.
+
+List the kexts in the order the kernel should consider them. An imported
+symbol resolves against every member of the kernel collection, the kernel
+and its kexts, and then against the other kexts in the same configuration,
+so a configuration can add a base kext together with the plugins that
+import its symbols, the way OpenCore and Lilu load on x86-64.
+
+Each placed kext is recorded in the device tree for code that runs in the
+kernel to find ([the handover](internals/handover.md)). A kext Ambrosia
+can't place stops the boot with `boot failed: kext <id>: <why>`, where
+`<id>` is the kext's `CFBundleIdentifier` and `<why>` is one of these:
+
+- The executable isn't a kext Ambrosia can read:
+  - `the executable is not a 64-bit little-endian Mach-O`
+  - `the executable is not a kext, an MH_KEXT_BUNDLE`
+  - `a load command, table or name in the executable runs past its end`
+  - `a load command in the executable is too short for what it holds`
+  - `the executable's header and load commands are not in a segment at file offset 0`
+  - `a segment's contents run past the end of the executable or are larger than the segment, or the segment ends past the top of the address space`
+  - `the executable has no chained fixups`
+  - `the executable has no _kmod_info symbol`
+- The executable's chained fixups take a form Ambrosia doesn't read. It
+  reads what the static linker writes for a kext linked with
+  `-fixup_chains`: 4-byte imports with plain names,
+  `DYLD_CHAINED_PTR_ARM64E_KERNEL` pointers, and no addends.
+  - `a page of the executable's chained fixups has more than one chain start`
+  - `the executable's chained fixups have <form>, which Ambrosia doesn't read`
+- `it imports <symbol>, which neither the kernel collection nor the other kexts define`:
+  an imported symbol that neither the kernel collection nor the other
+  configured kexts define.
+- `it has a segment named <name>; Ambrosia places only __TEXT, __TEXT_EXEC, __DATA_CONST, __OBJC_CONST and __DATA`.
+- Another reason Ambrosia can't lay the kext out, such as
+  `its first segment with contents is not at file offset 0` or
+  `its _kmod_info is not wholly inside a segment Ambrosia places`.
 
 ### Kernel > Patch
 
