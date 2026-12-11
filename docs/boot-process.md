@@ -302,6 +302,18 @@ ambrosia: kernel collection: 216 entries, 0x4dac000 bytes at 0x100a70000
 ambrosia: physBase 0x100000000 virtBase 0xfffffe0020000000 top 0x1058b0000 memSize 0x1ffb38000 slide 0x19a6c000
 ```
 
+**Vtable discriminators.** When the configuration lists vtable symbols
+([`Kernel` >
+`ExportVtableDiscriminators`](configuration.md#kernel--exportvtablediscriminators)),
+Ambrosia reads each vtable's per-slot pointer-authentication
+discriminators from the kernel collection's chained fixups once the slide
+is picked. That is before the PAC nop pass, the configuration's patches
+and the kernel's own fixups. It records them in the handover:
+
+```text
+ambrosia: vtable-disc: 2 donor vtable(s), <count> slot(s) in the handover
+```
+
 ## The PAC nop pass
 
 A `vmapple` kernel asks the hypervisor to manage its pointer
@@ -366,16 +378,6 @@ log gives the result, with a `kext` line for each kext:
 ambrosia: AuxKC: <bytes> bytes, 1 kext(s), <count> fixups, BootKCID <data>
 ambrosia: AuxKC: kext ai.aneesiqbal.ambrosia.example.hello at 0x4000 (slid <address>), code <size>, kmod <offset>
 ambrosia: AuxKC placed at phys <address>, virt <address>, <size> bytes, 1 kext(s)
-```
-
-When the configuration lists vtable symbols ([`Kernel` >
-`ExportVtableDiscriminators`](configuration.md#kernel--exportvtablediscriminators)),
-Ambrosia also reads each vtable's per-slot pointer-authentication
-discriminators from the kernel collection, before the kernel applies its
-fixups, and records them in the handover:
-
-```text
-ambrosia: vtable-disc: 2 donor vtable(s), <count> slot(s) in the handover
 ```
 
 ## Redirects
