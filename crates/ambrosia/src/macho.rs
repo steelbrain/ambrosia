@@ -160,20 +160,7 @@ impl Header {
             entries: Vec::new(),
             entry: None,
         };
-        let ncmds = u32_at(d, 16)? as usize;
-        let sizeofcmds = u32_at(d, 20)? as usize;
-        let end = 32usize.checked_add(sizeofcmds).ok_or(Error::Truncated)?;
-        if end > d.len() {
-            return Err(Error::Truncated);
-        }
-        let mut at = 32;
-        for _ in 0..ncmds {
-            let cmd = u32_at(d, at)?;
-            let size = u32_at(d, at + 4)? as usize;
-            if size < 8 || at + size > end {
-                return Err(Error::Truncated);
-            }
-            let c = &d[at..at + size];
+        for (cmd, c) in load_commands(d)? {
             match cmd {
                 LC_SEGMENT_64 => h.segments.push(Segment {
                     name: cstr(c.get(8..24).ok_or(Error::Truncated)?),
@@ -197,7 +184,6 @@ impl Header {
                 }
                 _ => {}
             }
-            at += size;
         }
         Ok(h)
     }
@@ -240,6 +226,32 @@ impl Header {
         }
         Ok(syms)
     }
+}
+
+/// The load commands of the Mach-O header at the start of `d`, each as its
+/// `cmd` and its `cmdsize` bytes. Every command is at least 8 bytes and lies
+/// within the header's `sizeofcmds`, which lies within `d`, so a reader of a
+/// command's fields checks them against its bytes alone.
+pub(crate) fn load_commands(d: &[u8]) -> Result<Vec<(u32, &[u8])>, Error> {
+    let ncmds = u32_at(d, 16)? as usize;
+    let sizeofcmds = u32_at(d, 20)? as usize;
+    let end = 32usize.checked_add(sizeofcmds).ok_or(Error::Truncated)?;
+    if end > d.len() {
+        return Err(Error::Truncated);
+    }
+    // Each command takes at least 8 bytes, so no more than this many fit.
+    let mut cmds = Vec::with_capacity(ncmds.min(sizeofcmds / 8));
+    let mut at = 32;
+    for _ in 0..ncmds {
+        let cmd = u32_at(d, at)?;
+        let size = u32_at(d, at + 4)? as usize;
+        if size < 8 || at + size > end {
+            return Err(Error::Truncated);
+        }
+        cmds.push((cmd, &d[at..at + size]));
+        at += size;
+    }
+    Ok(cmds)
 }
 
 /// Reads one fileset entry's external symbols into `syms`, as the linked
