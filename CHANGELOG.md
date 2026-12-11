@@ -26,6 +26,10 @@ release's image is published with the release.
   last LBA stops the boot with
   `the <kind> partition holds 2^64 sectors, more than a sector count holds`
   ([docs/boot-process.md](docs/boot-process.md#reading-the-boot-objects)).
+- An APFS error's line names where the reader was: the container, its
+  Preboot volume, or the path being looked up, listed or read, as in
+  `/<group>/boot/active in the main container's Preboot volume: APFS: ...`
+  ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

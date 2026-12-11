@@ -125,9 +125,13 @@ read, or a partition, volume or file isn't where Ambrosia looks for it.
   container of that kind. Ambrosia boots a disk with one macOS install.
 - `the container has no single System volume`, or another role: the APFS
   container has no such volume, or more than one.
-- `APFS: ...`: the APFS reader found something it can't read, such as a
-  block that fails its checksum, a container larger than its partition, or
-  an encrypted or compressed file.
+- `<where>: APFS: ...`: the APFS reader found something it can't read,
+  such as a block that fails its checksum, a container larger than its
+  partition, or an encrypted or compressed file. `<where>` names the
+  container, `the main container` or `the iBoot system container`; its
+  Preboot volume, as `the main container's Preboot volume`, when opening
+  the volume failed; or the path being looked up, listed or read, as
+  `/<group>/boot/active in the main container's Preboot volume`.
 - `no NVRAM region: ...`: the guest's device tree template gives no NVRAM
   region on the aux disk.
 - `the aux disk failed to read NVRAM: ...`: the aux disk couldn't be read

@@ -9,7 +9,7 @@
 //! `/SFR/current/`. The aux disk keeps NVRAM, where the device tree template
 //! says.
 
-use crate::apfs::{self, Container, Role, Volume};
+use crate::apfs::{self, Container, Inode, Role, Volume};
 use crate::block::{BlockDevice, SECTOR};
 use crate::boot::{self, Files};
 use crate::gpt::{self, APFS_TYPE, Gpt, ISC_TYPE};
@@ -29,6 +29,12 @@ const MAX_FILE_LEN: u64 = 256 << 20;
 /// a region of 1 MiB; this only bounds a corrupt template's, whose length
 /// sizes the buffer the region is read into.
 const MAX_NVRAM_LEN: u64 = 16 << 20;
+
+/// The main APFS container, as errors name it.
+const MAIN: &str = "the main container";
+
+/// The iBoot system container, as errors name it.
+const ISC: &str = "the iBoot system container";
 
 /// The boot objects, read whole. A path is in the boot directory,
 /// `/<volume_group>/boot/<boot_dir>/` of the main container's Preboot
@@ -93,7 +99,12 @@ pub enum Error<E> {
     /// The root disk's partition table can't be read.
     Gpt(gpt::Error<E>),
     /// An APFS container, volume, directory or file can't be read.
-    Apfs(apfs::Error<E>),
+    Apfs {
+        /// Where on the root disk the reader was.
+        place: Place,
+        /// What the reader found.
+        error: apfs::Error<E>,
+    },
     /// The root disk has no partition of this kind, or more than one.
     Partition(&'static str),
     /// The root disk's partition of this kind runs from LBA 0 to the last
@@ -134,7 +145,7 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Gpt(e) => write!(f, "{e}"),
-            Error::Apfs(e) => write!(f, "{e}"),
+            Error::Apfs { place, error } => write!(f, "{place}: {error}"),
             Error::Partition(kind) => write!(f, "the disk has no single {kind} partition"),
             Error::PartitionTooLarge(kind) => write!(
                 f,
@@ -159,9 +170,41 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
     }
 }
 
-impl<E> From<apfs::Error<E>> for Error<E> {
-    fn from(e: apfs::Error<E>) -> Self {
-        Error::Apfs(e)
+impl<E> Error<E> {
+    /// Whether this is the APFS reader's error for a path with no such
+    /// entry.
+    fn is_not_found(&self) -> bool {
+        matches!(
+            self,
+            Error::Apfs {
+                error: apfs::Error::NotFound { .. },
+                ..
+            }
+        )
+    }
+}
+
+/// Where on the root disk an APFS error came from, so that its line names
+/// the container and, where a file was being read, the file.
+#[derive(Debug)]
+pub enum Place {
+    /// Opening the container: `the main container` or `the iBoot system
+    /// container`.
+    Container(&'static str),
+    /// Opening the container's Preboot volume.
+    Preboot(&'static str),
+    /// Looking up, listing or reading this path in the container's Preboot
+    /// volume.
+    Path(&'static str, String),
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Place::Container(c) => f.write_str(c),
+            Place::Preboot(c) => write!(f, "{c}'s Preboot volume"),
+            Place::Path(c, path) => write!(f, "{path} in {c}'s Preboot volume"),
+        }
     }
 }
 
@@ -206,16 +249,73 @@ fn volume<D: BlockDevice>(c: &Container<D>, role: Role) -> Result<usize, Error<D
     }
 }
 
-/// The whole file at `path` in volume `v`.
-fn read<D: BlockDevice>(v: &mut Volume<'_, D>, path: &str) -> Result<Vec<u8>, Error<D::Error>> {
-    let file = v.lookup(path)?;
-    if file.size > MAX_FILE_LEN {
-        return Err(Error::TooLarge {
-            path: path.to_string(),
-            size: file.size,
-        });
+/// Opens the container in the partition of `sectors` sectors from sector
+/// `first_lba` of `root` on. `name` names the container in errors.
+fn open_container<D: BlockDevice>(
+    root: D,
+    first_lba: u64,
+    sectors: u64,
+    name: &'static str,
+) -> Result<Container<D>, Error<D::Error>> {
+    Container::open(root, first_lba, sectors).map_err(|error| Error::Apfs {
+        place: Place::Container(name),
+        error,
+    })
+}
+
+/// A container's Preboot volume, whose reads' errors name the container and
+/// the path read.
+struct Preboot<'c, D: BlockDevice> {
+    volume: Volume<'c, D>,
+    /// The container, as errors name it.
+    container: &'static str,
+}
+
+impl<'c, D: BlockDevice> Preboot<'c, D> {
+    /// Opens the one Preboot volume of `c`, which errors name `name`.
+    fn open(c: &'c mut Container<D>, name: &'static str) -> Result<Self, Error<D::Error>> {
+        let index = volume(c, Role::Preboot)?;
+        let volume = c.volume(index).map_err(|error| Error::Apfs {
+            place: Place::Preboot(name),
+            error,
+        })?;
+        Ok(Preboot {
+            volume,
+            container: name,
+        })
     }
-    Ok(v.read(&file)?)
+
+    /// The error the reader gave at `path`, with where.
+    fn at(&self, path: &str, error: apfs::Error<D::Error>) -> Error<D::Error> {
+        Error::Apfs {
+            place: Place::Path(self.container, path.to_string()),
+            error,
+        }
+    }
+
+    /// The inode at `path`.
+    fn lookup(&mut self, path: &str) -> Result<Inode, Error<D::Error>> {
+        self.volume.lookup(path).map_err(|e| self.at(path, e))
+    }
+
+    /// The names in the directory at `path`.
+    fn list(&mut self, path: &str) -> Result<Vec<String>, Error<D::Error>> {
+        let dir = self.lookup(path)?;
+        let entries = self.volume.read_dir(&dir).map_err(|e| self.at(path, e))?;
+        Ok(entries.into_iter().map(|e| e.name).collect())
+    }
+
+    /// The whole file at `path`.
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, Error<D::Error>> {
+        let file = self.lookup(path)?;
+        if file.size > MAX_FILE_LEN {
+            return Err(Error::TooLarge {
+                path: path.to_string(),
+                size: file.size,
+            });
+        }
+        self.volume.read(&file).map_err(|e| self.at(path, e))
+    }
 }
 
 /// A ticket's file name, and its bytes.
@@ -229,24 +329,20 @@ type Ticket = (String, Vec<u8>);
 /// only that copy. The boot directory's name picks the one the boot objects
 /// were signed with. `None` where there is no such file.
 fn restore_manifest<D: BlockDevice>(
-    v: &mut Volume<'_, D>,
+    v: &mut Preboot<'_, D>,
     group: &str,
     boot_dir: &str,
 ) -> Result<Option<Ticket>, Error<D::Error>> {
     let dir = format!("/{group}/restore");
-    let listing = match v.lookup(&dir) {
-        Ok(listing) => listing,
-        Err(apfs::Error::NotFound { .. }) => return Ok(None),
-        Err(e) => return Err(e.into()),
+    let names = match v.list(&dir) {
+        Err(e) if e.is_not_found() => return Ok(None),
+        names => names?,
     };
-    let tickets: Vec<String> = v
-        .read_dir(&listing)?
+    let tickets = names
         .into_iter()
-        .map(|e| e.name)
-        .filter(|n| n.starts_with("apticket.") && n.ends_with(".im4m"))
-        .collect();
+        .filter(|n| n.starts_with("apticket.") && n.ends_with(".im4m"));
     for ticket in tickets {
-        let data = read(v, &format!("{dir}/{ticket}"))?;
+        let data = v.read(&format!("{dir}/{ticket}"))?;
         if names_manifest(boot_dir, &data) {
             return Ok(Some((ticket, data)));
         }
@@ -275,12 +371,12 @@ pub fn read_all<D: BlockDevice>(
     let (main_at, main_sectors) = partition(&table, APFS_TYPE, "APFS")?;
     let (isc_at, isc_sectors) = partition(&table, ISC_TYPE, "iBoot system container")?;
 
-    let mut main = Container::open(&mut *root, main_at, main_sectors)?;
+    let mut main = open_container(&mut *root, main_at, main_sectors, MAIN)?;
     let system = volume(&main, Role::System)?;
     let group = main.volumes()[system].group.ok_or(Error::NoGroup)?;
     let volume_group = group.to_string();
-    let mut preboot = main.volume(volume(&main, Role::Preboot)?)?;
-    let active = read(&mut preboot, &format!("/{volume_group}/boot/active"))?;
+    let mut preboot = Preboot::open(&mut main, MAIN)?;
+    let active = preboot.read(&format!("/{volume_group}/boot/active"))?;
     let boot_dir = core::str::from_utf8(&active)
         .ok()
         .map(str::trim)
@@ -291,11 +387,8 @@ pub fn read_all<D: BlockDevice>(
         "macOS {volume_group}, boot objects {boot_dir}"
     ));
     let dir = format!("/{volume_group}/boot/{boot_dir}");
-    let manifest = match read(
-        &mut preboot,
-        &format!("{dir}/System/Library/Caches/apticket.der"),
-    ) {
-        Err(Error::Apfs(apfs::Error::NotFound { dir: at, name })) => {
+    let manifest = match preboot.read(&format!("{dir}/System/Library/Caches/apticket.der")) {
+        Err(e) if e.is_not_found() => {
             match restore_manifest(&mut preboot, &volume_group, &boot_dir)? {
                 Some((ticket, data)) => {
                     log(format_args!(
@@ -304,12 +397,12 @@ pub fn read_all<D: BlockDevice>(
                     ));
                     data
                 }
-                None => return Err(Error::Apfs(apfs::Error::NotFound { dir: at, name })),
+                None => return Err(e),
             }
         }
         r => r?,
     };
-    let mut boot_file = |path: &str| read(&mut preboot, &format!("{dir}/{path}"));
+    let mut boot_file = |path: &str| preboot.read(&format!("{dir}/{path}"));
     let fw = "usr/standalone/firmware";
     let kernel = boot_file("System/Library/Caches/com.apple.kernelcaches/kernelcache")?;
     let device_tree = boot_file(&format!("{fw}/devicetree.img4"))?;
@@ -320,21 +413,19 @@ pub fn read_all<D: BlockDevice>(
 
     // The policy is named for its nonce's hash. Beside it is the one
     // recoveryOS boots with.
-    let mut isc = Container::open(&mut *root, isc_at, isc_sectors)?;
-    let mut isc_preboot = isc.volume(volume(&isc, Role::Preboot)?)?;
+    let mut isc = open_container(&mut *root, isc_at, isc_sectors, ISC)?;
+    let mut isc_preboot = Preboot::open(&mut isc, ISC)?;
     let policies = format!("/{volume_group}/LocalPolicy");
-    let listing = isc_preboot.lookup(&policies)?;
     let mut names = isc_preboot
-        .read_dir(&listing)?
+        .list(&policies)?
         .into_iter()
-        .map(|e| e.name)
         .filter(|n| n.ends_with(".img4") && !n.ends_with(".recovery.img4"));
     let name = match (names.next(), names.next()) {
         (Some(n), None) => n,
         _ => return Err(Error::Policy),
     };
-    let policy = read(&mut isc_preboot, &format!("{policies}/{name}"))?;
-    let sfr_manifest = read(&mut isc_preboot, "/SFR/current/apticket.der")?;
+    let policy = isc_preboot.read(&format!("{policies}/{name}"))?;
+    let sfr_manifest = isc_preboot.read("/SFR/current/apticket.der")?;
 
     let (at, len) = boot::nvram_location(&device_tree).map_err(Error::Nvram)?;
     let nvram_region = read_nvram(aux, at, len)?;
@@ -459,6 +550,59 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "the APFS partition holds 2^64 sectors, more than a sector count holds"
+        );
+    }
+
+    #[test]
+    fn apfs_errors_name_the_container_and_path() {
+        use crate::apfs::synthetic::{FIRST_LBA, SECTORS, image};
+        // The synthetic container's one volume is a Preboot volume.
+        let mut c = open_container(Mem(image()), FIRST_LBA, SECTORS, MAIN).unwrap();
+        let mut preboot = Preboot::open(&mut c, MAIN).unwrap();
+        assert_eq!(preboot.read("/dir/inner").unwrap(), []);
+        let err = preboot.read("/Dir/nope").unwrap_err();
+        assert!(err.is_not_found());
+        assert!(matches!(
+            &err,
+            Error::Apfs { place: Place::Path(MAIN, path), .. } if path == "/Dir/nope"
+        ));
+        assert!(matches!(
+            preboot.list("/file.bin"),
+            Err(Error::Apfs {
+                place: Place::Path(MAIN, _),
+                error: apfs::Error::NotADirectory { .. }
+            })
+        ));
+        assert!(matches!(
+            open_container(Mem(image()), FIRST_LBA, SECTORS - 1, ISC),
+            Err(Error::Apfs {
+                place: Place::Container(ISC),
+                error: apfs::Error::TooManyBlocks { .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn apfs_error_text_names_where() {
+        let at = |place| {
+            Error::<&str>::Apfs {
+                place,
+                error: apfs::Error::Checksum { block: 0x1234 },
+            }
+            .to_string()
+        };
+        assert_eq!(
+            at(Place::Container(ISC)),
+            "the iBoot system container: APFS: block 0x1234 fails its checksum"
+        );
+        assert_eq!(
+            at(Place::Preboot(MAIN)),
+            "the main container's Preboot volume: APFS: block 0x1234 fails its checksum"
+        );
+        assert_eq!(
+            at(Place::Path(MAIN, "/G/boot/active".into())),
+            "/G/boot/active in the main container's Preboot volume: APFS: block 0x1234 \
+             fails its checksum"
         );
     }
 

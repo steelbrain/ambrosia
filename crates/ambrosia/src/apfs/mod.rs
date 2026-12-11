@@ -22,7 +22,7 @@ mod object;
 mod volume;
 
 #[cfg(test)]
-mod synthetic;
+pub(crate) mod synthetic;
 
 pub use container::{Container, Role, VolumeInfo};
 pub use volume::{DirEntry, Inode, Kind, Volume};

@@ -12,10 +12,10 @@ use alloc::vec::Vec;
 
 const BS: usize = 4096;
 /// The container starts this many sectors into the disk.
-const FIRST_LBA: u64 = 8;
+pub(crate) const FIRST_LBA: u64 = 8;
 const BLOCKS: usize = 24;
 /// The partition's length in sectors: the container's blocks, exactly.
-const SECTORS: u64 = (BLOCKS * BS / SECTOR) as u64;
+pub(crate) const SECTORS: u64 = (BLOCKS * BS / SECTOR) as u64;
 
 /// Blocks of the container.
 const DESC: usize = 1;
@@ -215,7 +215,9 @@ fn file_data() -> Vec<u8> {
     d
 }
 
-fn image() -> Vec<u8> {
+/// The disk: [`FIRST_LBA`] sectors of zeroes, then the container, whose one
+/// volume is a Preboot volume.
+pub(crate) fn image() -> Vec<u8> {
     let mut blocks = vec![vec![0u8; BS]; BLOCKS];
     blocks[0] = nx_superblock(XID - 1);
     blocks[DESC] = nx_superblock(XID);
