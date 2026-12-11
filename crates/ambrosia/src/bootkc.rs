@@ -840,6 +840,310 @@ mod tests {
         );
     }
 
+    /// A kext to place early, as the static linker lays one out, its
+    /// segments 16 KiB apart: `__TEXT` with its header and load commands
+    /// and a 0x20-byte section after them; `__TEXT_EXEC` with `export` at 0x4000, an `adrp` to its
+    /// `__DATA_CONST` page and a `ret`; `__DATA_CONST` with a rebase to
+    /// 0x4000 and a bind to `_IOLog`, chained; `__DATA` with its
+    /// `kmod_info`; and `__LINKEDIT` with the chained fixups, the import and
+    /// the symbols.
+    fn early_kext(export: &str) -> Vec<u8> {
+        const LINKEDIT: usize = 0x10000;
+        let mut d = vec![0u8; LINKEDIT + 0x100];
+        for (at, v) in [
+            (0, 0xfeed_facfu32),
+            (4, 0x0100_000c),
+            (8, 0x8000_0002),
+            (12, 11),
+        ] {
+            put(&mut d, at, &v.to_le_bytes());
+        }
+        let segs = [
+            ("__TEXT", 0x0u64, 1u32, "__cstring", 0x400u64, 0x20u64),
+            ("__TEXT_EXEC", 0x4000, 5, "__text", 0x4000, 0x10),
+            ("__DATA_CONST", 0x8000, 1, "__const", 0x8000, 0x10),
+            ("__DATA", 0xc000, 3, "__data", 0xc000, 0xc4),
+        ];
+        let mut at = 32;
+        for (name, va, prot, sect, addr, len) in segs {
+            put(&mut d, at, &LC_SEGMENT_64.to_le_bytes());
+            put(&mut d, at + 4, &152u32.to_le_bytes());
+            put(&mut d, at + 8, name.as_bytes());
+            for (o, v) in [(24, va), (32, 0x4000), (40, va), (48, 0x4000)] {
+                put(&mut d, at + o, &v.to_le_bytes());
+            }
+            for (o, v) in [(56, prot), (60, prot), (64, 1)] {
+                put(&mut d, at + o, &v.to_le_bytes());
+            }
+            put(&mut d, at + 72, sect.as_bytes());
+            put(&mut d, at + 88, name.as_bytes());
+            put(&mut d, at + 104, &addr.to_le_bytes());
+            put(&mut d, at + 112, &len.to_le_bytes());
+            put(&mut d, at + 120, &(addr as u32).to_le_bytes());
+            at += 152;
+        }
+        put(&mut d, at, &LC_SEGMENT_64.to_le_bytes());
+        put(&mut d, at + 4, &72u32.to_le_bytes());
+        put(&mut d, at + 8, b"__LINKEDIT");
+        for (o, v) in [(24, 0x10000u64), (32, 0x4000), (40, 0x10000), (48, 0x100)] {
+            put(&mut d, at + o, &v.to_le_bytes());
+        }
+        put(&mut d, at + 60, &1u32.to_le_bytes());
+        at += 72;
+        let le = LINKEDIT as u32;
+        for (o, v) in [(0, LC_DYLD_CHAINED_FIXUPS), (4, 16), (8, le), (12, 0x80)] {
+            put(&mut d, at + o, &v.to_le_bytes());
+        }
+        at += 16;
+        let symtab = [
+            (0, 0x2u32),
+            (4, 24),
+            (8, le + 0x80),
+            (12, 2),
+            (16, le + 0xa0),
+            (20, 0x20),
+        ];
+        for (o, v) in symtab {
+            put(&mut d, at + o, &v.to_le_bytes());
+        }
+        at += 24;
+        put(&mut d, 16, &7u32.to_le_bytes());
+        put(&mut d, 20, &(at as u32 - 32).to_le_bytes());
+        // adrp x0, the __DATA_CONST page 4 pages on; ret.
+        put(&mut d, 0x4000, &0x9000_0020u32.to_le_bytes());
+        put(&mut d, 0x4004, &0xd65f_03c0u32.to_le_bytes());
+        // A rebase to the export, then a bind to import 0, 8 bytes on.
+        put(&mut d, 0x8000, &(0x4000u64 | 2 << 51).to_le_bytes());
+        put(&mut d, 0x8008, &(1u64 << 62).to_le_bytes());
+        // The chained fixups: their header, the starts of the five segments
+        // with only __DATA_CONST's set, one flat-lookup import.
+        let l = LINKEDIT;
+        for (o, v) in [(4, 0x20u32), (8, 0x60), (12, 0x68), (16, 1), (20, 1)] {
+            put(&mut d, l + o, &v.to_le_bytes());
+        }
+        put(&mut d, l + 0x20, &5u32.to_le_bytes());
+        put(&mut d, l + 0x20 + 4 + 4 * 2, &0x20u32.to_le_bytes());
+        put(&mut d, l + 0x40, &24u32.to_le_bytes());
+        put(&mut d, l + 0x44, &0x4000u16.to_le_bytes());
+        put(&mut d, l + 0x46, &7u16.to_le_bytes());
+        put(&mut d, l + 0x48, &0x8000u64.to_le_bytes());
+        put(&mut d, l + 0x54, &1u16.to_le_bytes());
+        put(&mut d, l + 0x60, &(0xfeu32 | 1 << 9).to_le_bytes());
+        put(&mut d, l + 0x68, b"\0_IOLog\0");
+        // _kmod_info at 0xc000 and the export at 0x4000.
+        for (i, (strx, value)) in [(1u32, 0xc000u64), (12, 0x4000)].into_iter().enumerate() {
+            let e = l + 0x80 + 16 * i;
+            put(&mut d, e, &strx.to_le_bytes());
+            put(&mut d, e + 4, &[0x0f, 1]);
+            put(&mut d, e + 8, &value.to_le_bytes());
+        }
+        put(&mut d, l + 0xa0, b"\0_kmod_info\0");
+        put(&mut d, l + 0xac, export.as_bytes());
+        d
+    }
+
+    /// A Boot KC linked at 0: `__TEXT` to 0x8000, `__TEXT_EXEC` to 0x18000,
+    /// `__DATA_CONST` to 0x20000, `__DATA` to 0x28000, its prelink info to
+    /// 0x30000, and `__LINKEDIT` with its chained fixups. The kernel's code
+    /// starts `__TEXT_EXEC` and its `__LAST` ends at 0xd000. A member,
+    /// com.example.apple, has 0x100 bytes of code there, `data_const` bytes
+    /// of `__DATA_CONST`, whose first page has a chain of two slots from
+    /// 0x18010, and 0x30 bytes of `__DATA`.
+    fn boot_kc(data_const: u64) -> Vec<u8> {
+        let mut kc = vec![0u8; 0x40000];
+        let segs = [
+            ("__TEXT", 0x0u64, 0x8000u64, 1u32),
+            ("__TEXT_EXEC", 0x8000, 0x10000, 5),
+            ("__DATA_CONST", 0x18000, 0x8000, 1),
+            ("__DATA", 0x20000, 0x8000, 3),
+            ("__PRELINK_INFO", 0x28000, 0x8000, 3),
+            ("__LINKEDIT", 0x30000, 0x10000, 1),
+        ];
+        let mut at = 32;
+        for (name, va, vs, prot) in segs {
+            put(&mut kc, at, &LC_SEGMENT_64.to_le_bytes());
+            put(&mut kc, at + 4, &72u32.to_le_bytes());
+            put(&mut kc, at + 8, name.as_bytes());
+            for (o, v) in [(24, va), (32, vs), (40, va), (48, vs)] {
+                put(&mut kc, at + o, &v.to_le_bytes());
+            }
+            put(&mut kc, at + 56, &prot.to_le_bytes());
+            put(&mut kc, at + 60, &prot.to_le_bytes());
+            at += 72;
+        }
+        for (o, v) in [
+            (0, LC_DYLD_CHAINED_FIXUPS),
+            (4, 16),
+            (8, 0x30000),
+            (12, 0x100),
+        ] {
+            put(&mut kc, at + o, &v.to_le_bytes());
+        }
+        at += 16;
+        put(&mut kc, 0, &0xfeed_facfu32.to_le_bytes());
+        put(&mut kc, 12, &12u32.to_le_bytes());
+        put(&mut kc, 16, &7u32.to_le_bytes());
+        put(&mut kc, 20, &(at as u32 - 32).to_le_bytes());
+        member(
+            &mut kc,
+            "com.apple.kernel",
+            0x1000,
+            &[
+                ("__TEXT_EXEC", 0x8000, 0x4000, None),
+                ("__LAST", 0xc000, 0x1000, None),
+            ],
+        );
+        member(
+            &mut kc,
+            "com.example.apple",
+            0x1800,
+            &[
+                ("__TEXT_EXEC", 0xd000, 0x1000, Some((0xd000, 0x100))),
+                ("__DATA_CONST", 0x18000, 0x4000, Some((0x18000, data_const))),
+                ("__DATA", 0x20000, 0x1000, Some((0x20000, 0x30))),
+            ],
+        );
+        put(&mut kc, 0x18010, &(0x111u64 | 4 << 51).to_le_bytes());
+        put(&mut kc, 0x18020, &0x222u64.to_le_bytes());
+        // The chained fixups: six segments, __DATA_CONST's and __DATA's
+        // starts set, each two 16 KiB pages.
+        let t = 0x30000;
+        put(&mut kc, t + 4, &0x20u32.to_le_bytes());
+        put(&mut kc, t + 0x20, &6u32.to_le_bytes());
+        put(&mut kc, t + 0x20 + 4 + 4 * 2, &0x20u32.to_le_bytes());
+        put(&mut kc, t + 0x20 + 4 + 4 * 3, &0x40u32.to_le_bytes());
+        for (s, seg_off, first) in [
+            (t + 0x40, 0x18000u64, 0x10u16),
+            (t + 0x60, 0x20000, START_NONE),
+        ] {
+            put(&mut kc, s, &26u32.to_le_bytes());
+            put(&mut kc, s + 4, &0x4000u16.to_le_bytes());
+            put(&mut kc, s + 6, &KC_POINTER_FORMAT.to_le_bytes());
+            put(&mut kc, s + 8, &seg_off.to_le_bytes());
+            put(&mut kc, s + 20, &2u16.to_le_bytes());
+            put(&mut kc, s + 22, &first.to_le_bytes());
+            put(&mut kc, s + 24, &START_NONE.to_le_bytes());
+        }
+        put(
+            &mut kc,
+            0x28000,
+            b"<dict><key>_PrelinkInfoDictionary</key><array><dict>APPLE</dict></array></dict>",
+        );
+        kc
+    }
+
+    fn info(id: &str) -> String {
+        format!("<dict><key>CFBundleIdentifier</key><string>{id}</string></dict>")
+    }
+
+    #[test]
+    fn places_two_kexts_in_the_tails() {
+        let mut kc = boot_kc(0x1010);
+        let (a, b) = (early_kext("_a_fn"), early_kext("_b_fn"));
+        let (info_a, info_b) = (info("org.example.a"), info("org.example.b"));
+        let kexts = [
+            KextInput {
+                id: "org.example.a",
+                info: info_a.as_bytes(),
+                exe: &a,
+            },
+            KextInput {
+                id: "org.example.b",
+                info: info_b.as_bytes(),
+                exe: &b,
+            },
+        ];
+        let mut symbols = BTreeMap::new();
+        symbols.insert("_IOLog".to_string(), 0x8100u64);
+        let mut lines = Vec::new();
+        let (placed, exports) = inject(&mut kc, 0, &kexts, &symbols, &mut |a| {
+            lines.push(a.to_string());
+        })
+        .unwrap();
+
+        // Each segment goes in its tail from the first 4 KiB boundary past
+        // what is used, the second kext's after the first's.
+        assert_eq!(
+            lines[0],
+            "Boot KC room: __TEXT 0x6000, __TEXT_EXEC 0xa000, __DATA_CONST 0x6000, __DATA 0x7000"
+        );
+        let span = 0x210c4 - 0x2000;
+        assert_eq!(
+            placed
+                .iter()
+                .map(|p| (p.id.as_str(), p.base, p.size))
+                .collect::<Vec<_>>(),
+            [
+                ("org.example.a", 0x2000, span),
+                ("org.example.b", 0x3000, span)
+            ]
+        );
+        assert_eq!(exports.get("_a_fn"), Some(&0xe000));
+        assert_eq!(exports.get("_b_fn"), Some(&0xf000));
+        // Each kext's adrp reaches its own __DATA_CONST page, 12 pages on.
+        assert_eq!(u32_at(&kc, 0xe000), Some(0x9000_0060));
+        assert_eq!(u32_at(&kc, 0xf000), Some(0x9000_0060));
+        // Its header gives its placed addresses; its kmod_info its base and
+        // span.
+        assert_eq!(u64_at(&kc, 0x2000 + 32 + 24), Some(0x2000));
+        assert_eq!(u64_at(&kc, 0x2000 + 32 + 152 + 24), Some(0xe000));
+        assert_eq!(u64_at(&kc, 0x21000 + 0x9c), Some(0x2000));
+        assert_eq!(u64_at(&kc, 0x21000 + 0xa4), Some(span));
+
+        // The page's chain runs on from its last slot through both kexts'
+        // slots: rebases to their code and binds to _IOLog, at level 0.
+        assert_eq!(u16_at(&kc, 0x30040 + 22), Some(0x10));
+        assert_eq!(word(&kc, 0x18010), 0x111 | 4 << 51);
+        assert_eq!(word(&kc, 0x18020), 0x222 | ((0x1a000 - 0x18020) / 4) << 51);
+        assert_eq!(word(&kc, 0x1a000), 0xe000 | 2 << 51);
+        assert_eq!(word(&kc, 0x1a008), 0x8100 | ((0x1b000 - 0x1a008) / 4) << 51);
+        assert_eq!(word(&kc, 0x1b000), 0xf000 | 2 << 51);
+        assert_eq!(word(&kc, 0x1b008), 0x8100);
+
+        // A fileset entry for each, and their prelink dictionaries ahead of
+        // the collection's own.
+        let h = Header::parse(&kc).unwrap();
+        let added: Vec<_> = h.entries[2..]
+            .iter()
+            .map(|e| (e.id.as_str(), e.vmaddr))
+            .collect();
+        assert_eq!(
+            added,
+            [("org.example.a", 0x2000), ("org.example.b", 0x3000)]
+        );
+        let text = core::str::from_utf8(&kc[0x28000..0x29000]).unwrap();
+        let (pa, pb, apple) = (
+            text.find("org.example.a").unwrap(),
+            text.find("org.example.b").unwrap(),
+            text.find("APPLE").unwrap(),
+        );
+        assert!(pa < pb && pb < apple, "{text}");
+        assert!(text.contains("<key>_PrelinkExecutableLoadAddr</key><integer>8192</integer>"));
+    }
+
+    #[test]
+    fn refuses_a_kext_a_tail_has_no_room_for() {
+        // The member's __DATA_CONST leaves nothing past its last 4 KiB
+        // boundary: the kext is refused and the collection left as it was.
+        let mut kc = boot_kc(0x7f00);
+        let before = kc.clone();
+        let a = early_kext("_a_fn");
+        let info_a = info("org.example.a");
+        let kexts = [KextInput {
+            id: "org.example.a",
+            info: info_a.as_bytes(),
+            exe: &a,
+        }];
+        let Err(e) = inject(&mut kc, 0, &kexts, &BTreeMap::new(), &mut |_| {}) else {
+            panic!("the kext was placed");
+        };
+        assert_eq!(
+            e.to_string(),
+            "kext org.example.a: the Boot KC's __DATA_CONST has no room left for it"
+        );
+        assert!(kc == before);
+    }
+
     #[test]
     fn finds_a_members_segment() {
         let kc = collection();
