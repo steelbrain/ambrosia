@@ -50,9 +50,11 @@ it will run, as one block. The kernel applies the collection's chained
 fixups itself once it runs, so Ambrosia doesn't.
 
 iBoot would refuse a collection that doesn't match its signature. Ambrosia
-checks no signatures, and changes the collection in only two ways: the
-PAC spin `nop`s ([below](#the-pac-spins)) and the patches a configuration
-asks for. Kexts it is given go in a separate collection.
+checks no signatures, and changes the collection in only three ways: the
+PAC spin `nop`s ([below](#the-pac-spins)), the patches a configuration
+asks for, and the jumps its redirects write
+([boot process](../boot-process.md#redirects)). Kexts it is given go in a
+separate collection.
 
 **Where it goes.** The kernel maps itself in 32 MiB blocks, so
 `virtBase - physBase` must be a multiple of 32 MiB. Ambrosia puts the
@@ -80,7 +82,7 @@ gives it to the kernel the way a booter gives one
 Three things let the kernel take it with SIP on and nothing done in the
 guest:
 
-- The Boot KC stays as Apple built it, but for the patches above, so no
+- The Boot KC stays as Apple built it, but for the changes above, so no
   signature has to be forged.
 - On `vmapple` the kernel runs with developer mode force-enabled, as the
   machine reports it, so it accepts the Auxiliary KC's kexts with no cdhash
