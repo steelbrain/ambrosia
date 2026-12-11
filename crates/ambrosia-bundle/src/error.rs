@@ -268,6 +268,9 @@ impl fmt::Display for Error {
             Error::Kext(path, e) => {
                 let why = match e {
                     kext::Error::BadMagic => "not a 64-bit Mach-O".into(),
+                    kext::Error::NotArm64e(arch) => {
+                        format!("built for {arch}, not arm64e; build the kext with -arch arm64e")
+                    }
                     kext::Error::NotKext => {
                         "not a kext executable, a Mach-O of type MH_KEXT_BUNDLE; link it with -kext"
                             .into()

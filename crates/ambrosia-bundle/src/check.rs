@@ -19,12 +19,6 @@ use std::collections::BTreeSet;
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 /// The magics of a universal binary, 32- and 64-bit, as its first 4 bytes.
 const FAT_MAGICS: [[u8; 4]; 2] = [[0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf]];
-const CPU_TYPE_ARM64: u32 = 0x0100_000c;
-const CPU_TYPE_X86_64: u32 = 0x0100_0007;
-const CPU_SUBTYPE_ARM64E: u32 = 2;
-/// The subtype's capability bits, such as arm64e's pointer authentication
-/// ABI version, which say nothing of the architecture.
-const CPU_SUBTYPE_MASK: u32 = 0xff00_0000;
 
 /// What a bundle holds, as the firmware reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,15 +205,9 @@ fn check_executable(path: &str, exe: &[u8]) -> Result<(), Error> {
     if word(0) != Some(MH_MAGIC_64) {
         return Err(Error::NotMachO(path.into()));
     }
-    let (cputype, subtype) = (word(4).unwrap_or(0), word(8).unwrap_or(0));
-    if cputype != CPU_TYPE_ARM64 || subtype & !CPU_SUBTYPE_MASK != CPU_SUBTYPE_ARM64E {
-        let arch = match (cputype, subtype & !CPU_SUBTYPE_MASK) {
-            (CPU_TYPE_ARM64, 0) => "arm64".into(),
-            (CPU_TYPE_X86_64, _) => "x86_64".into(),
-            _ => format!("CPU type {cputype:#x}, subtype {subtype:#x}"),
-        };
-        return Err(Error::NotArm64e(path.into(), arch));
-    }
-    kext::Kext::parse(exe).map_err(|e| Error::Kext(path.into(), e))?;
+    kext::Kext::parse(exe).map_err(|e| match e {
+        kext::Error::NotArm64e(arch) => Error::NotArm64e(path.into(), arch.to_string()),
+        e => Error::Kext(path.into(), e),
+    })?;
     Ok(())
 }

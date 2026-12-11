@@ -20,6 +20,9 @@ use core::fmt;
 pub enum Error {
     /// Not a 64-bit little-endian Mach-O.
     BadMagic,
+    /// A Mach-O for another architecture than arm64e, the one kernel code
+    /// on Apple silicon is built for.
+    NotArm64e(Arch),
     /// Not an `MH_KEXT_BUNDLE`.
     NotKext,
     /// A load command or table runs past the file.
@@ -77,6 +80,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadMagic => f.write_str("the executable is not a 64-bit little-endian Mach-O"),
+            Error::NotArm64e(arch) => write!(f, "the executable is built for {arch}, not arm64e"),
             Error::NotKext => f.write_str("the executable is not a kext, an MH_KEXT_BUNDLE"),
             Error::Truncated => {
                 f.write_str("a load command, table or name in the executable runs past its end")
@@ -116,6 +120,33 @@ impl fmt::Display for Error {
             ),
             Error::NoKmodInfo => f.write_str("the executable has no _kmod_info symbol"),
             Error::NoFixups => f.write_str("the executable has no chained fixups"),
+        }
+    }
+}
+
+/// A Mach-O's architecture, as its header's CPU type and subtype give it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arch {
+    /// The CPU type.
+    pub cputype: u32,
+    /// The CPU subtype, without its capability bits, such as arm64e's
+    /// pointer authentication ABI version, which say nothing of the
+    /// architecture.
+    pub subtype: u32,
+}
+
+const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+const CPU_SUBTYPE_ARM64E: u32 = 2;
+const CPU_SUBTYPE_MASK: u32 = 0xff00_0000;
+
+impl fmt::Display for Arch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.cputype, self.subtype) {
+            (CPU_TYPE_ARM64, 0) => f.write_str("arm64"),
+            (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E) => f.write_str("arm64e"),
+            (CPU_TYPE_X86_64, _) => f.write_str("x86_64"),
+            (cputype, subtype) => write!(f, "CPU type {cputype:#x}, subtype {subtype:#x}"),
         }
     }
 }
@@ -267,6 +298,13 @@ impl<'a> Kext<'a> {
     pub fn parse(d: &'a [u8]) -> Result<Kext<'a>, Error> {
         if u32_at(d, 0).map_err(|_| Error::BadMagic)? != MH_MAGIC_64 {
             return Err(Error::BadMagic);
+        }
+        let arch = Arch {
+            cputype: u32_at(d, 4)?,
+            subtype: u32_at(d, 8)? & !CPU_SUBTYPE_MASK,
+        };
+        if (arch.cputype, arch.subtype) != (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E) {
+            return Err(Error::NotArm64e(arch));
         }
         if u32_at(d, 12)? != MH_KEXT_BUNDLE {
             return Err(Error::NotKext);
@@ -589,6 +627,9 @@ pub(crate) mod tests {
         }
         let mut d = vec![0u8; LINKEDIT + 0x90];
         put(&mut d, 0, &MH_MAGIC_64.to_le_bytes());
+        put(&mut d, 4, &CPU_TYPE_ARM64.to_le_bytes());
+        // arm64e, with the pointer authentication ABI bit.
+        put(&mut d, 8, &(CPU_SUBTYPE_ARM64E | 0x8000_0000).to_le_bytes());
         put(&mut d, 12, &MH_KEXT_BUNDLE.to_le_bytes());
         put(&mut d, 16, &4u32.to_le_bytes());
         segment(&mut d, 32, b"__TEXT", 0, 0x4000, 0x4000);
@@ -775,6 +816,35 @@ pub(crate) mod tests {
         assert_eq!(
             Error::UnalignedSlot(0x1002).to_string(),
             "a chained fixup's slot at 0x1002 is not 4-byte aligned"
+        );
+    }
+
+    /// A Mach-O for another architecture is refused, and the error names it.
+    #[test]
+    fn refuses_another_architecture() {
+        let arch = |cputype: u32, subtype: u32| {
+            let mut d = kext();
+            d[4..8].copy_from_slice(&cputype.to_le_bytes());
+            d[8..12].copy_from_slice(&subtype.to_le_bytes());
+            Kext::parse(&d).map(|_| ()).map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            arch(CPU_TYPE_ARM64, 0),
+            Err("the executable is built for arm64, not arm64e".into())
+        );
+        assert_eq!(
+            arch(CPU_TYPE_X86_64, 3),
+            Err("the executable is built for x86_64, not arm64e".into())
+        );
+        assert_eq!(
+            arch(7, 3),
+            Err("the executable is built for CPU type 0x7, subtype 0x3, not arm64e".into())
+        );
+        // The capability bits don't matter.
+        assert_eq!(arch(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E), Ok(()));
+        assert_eq!(
+            arch(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E | 0x8100_0000),
+            Ok(())
         );
     }
 

@@ -50,6 +50,9 @@ release's image is published with the release.
   data, where re-encoding the `adrp`s rewrote any data word with an
   `adrp`'s bits
   ([docs/internals/replacing-iboot.md](docs/internals/replacing-iboot.md#the-auxiliary-kernel-collection)).
+- A kext executable built for another architecture than arm64e stops the
+  boot with `kext <id>: the executable is built for <arch>, not arm64e`
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

@@ -170,6 +170,8 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
 
 - The executable isn't a kext Ambrosia can read:
   - `the executable is not a 64-bit little-endian Mach-O`
+  - `the executable is built for <arch>, not arm64e`, where `<arch>` is
+    `arm64`, `x86_64`, or the header's CPU type and subtype
   - `the executable is not a kext, an MH_KEXT_BUNDLE`
   - `a load command, table or name in the executable runs past its end`
   - `a load command in the executable is too short for what it holds`
