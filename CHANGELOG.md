@@ -50,6 +50,11 @@ release's image is published with the release.
   data, where re-encoding the `adrp`s rewrote any data word with an
   `adrp`'s bits
   ([docs/internals/replacing-iboot.md](docs/internals/replacing-iboot.md#the-auxiliary-kernel-collection)).
+  A data-in-code range that runs past the end of the executable stops the
+  boot with
+  `kext <id>: the executable's data-in-code range at <offset>, <n> bytes long, runs past its end`,
+  and `ambrosia-bundle` refuses it
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - A kext executable built for another architecture than arm64e stops the
   boot with `kext <id>: the executable is built for <arch>, not arm64e`
   ([docs/configuration.md](docs/configuration.md#kernel--add)).

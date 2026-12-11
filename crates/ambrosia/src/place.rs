@@ -225,7 +225,8 @@ fn relink_adrp(new: &mut [u8], p: &Placement, k: &kext::Kext<'_>) -> Result<(), 
 }
 
 /// Whether the 4 bytes at kext-relative `pc` overlap one of `ranges`, the
-/// kext's data-in-code ranges as `(offset, length)`, sorted by offset.
+/// kext's data-in-code ranges as `(offset, length)`, sorted by offset and
+/// disjoint, as [`Kext::data_in_code`](kext::Kext::data_in_code) holds them.
 fn in_data(ranges: &[(u64, u64)], pc: u64) -> bool {
     // The first range that ends past `pc` is the only one that can hold it.
     let i = ranges.partition_point(|&(at, len)| at.saturating_add(len) <= pc);
@@ -398,6 +399,11 @@ mod tests {
             assert_eq!(in_data(&ranges, pc), want, "{pc:#x}");
         }
         assert!(!in_data(&[], 0x100));
+        // A range inside another, as a kext's entries can be, is merged
+        // into it when the kext is read, so the word at 0x180 is data.
+        let exe = kext::tests::with_data_in_code(&[(0x100, 0x100), (0x104, 4)]);
+        let k = kext::Kext::parse(&exe).unwrap();
+        assert!(in_data(&k.data_in_code, 0x180));
     }
 
     /// A fixup offset into a segment's zerofill tail, past `filesize` but

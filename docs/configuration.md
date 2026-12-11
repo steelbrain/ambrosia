@@ -181,6 +181,7 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
   - `a segment's contents run past the end of the executable or are larger than the segment, or the segment ends past the top of the address space`
   - `segment <name> is at file offset <offset> but address <address>; Ambrosia places only segments whose file offset is their address`
   - `segment <name> starts at <address>, which is not on a 4 KiB boundary`
+  - `the executable's data-in-code range at <offset>, <n> bytes long, runs past its end`
   - `the executable has no chained fixups`
   - `the executable has no _kmod_info symbol`
 - The executable's chained fixups take a form Ambrosia doesn't read. It

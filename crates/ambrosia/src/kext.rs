@@ -63,6 +63,13 @@ pub enum Error {
     /// not 4-byte aligned. The collection's chains count the distance from
     /// one slot to the next in 4-byte strides.
     UnalignedSlot(u64),
+    /// An `LC_DATA_IN_CODE` range that runs past the end of the executable.
+    DataInCodeOutside {
+        /// The range's offset from the kext's base.
+        at: u64,
+        /// Its length in bytes.
+        len: u64,
+    },
     /// A chained-fixup page start Ambrosia doesn't handle (multi-start).
     MultiStart,
     /// A chained-fixup form Ambrosia doesn't handle, which the message names.
@@ -111,6 +118,11 @@ impl fmt::Display for Error {
             Error::UnalignedSlot(at) => {
                 write!(f, "a chained fixup's slot at {at:#x} is not 4-byte aligned")
             }
+            Error::DataInCodeOutside { at, len } => write!(
+                f,
+                "the executable's data-in-code range at {at:#x}, {len} bytes long, runs past \
+                 its end"
+            ),
             Error::MultiStart => f.write_str(
                 "a page of the executable's chained fixups has more than one chain start",
             ),
@@ -228,9 +240,10 @@ pub struct Kext<'a> {
     /// The kext-relative offset of `_kmod_info`.
     pub kmod_info: u64,
     /// The ranges of its code that `LC_DATA_IN_CODE` marks as data, as
-    /// `(offset, length)` from the kext's base, sorted by offset. Placing the
-    /// kext re-encodes no `adrp` in them, since a data word there can have
-    /// an `adrp`'s bit pattern.
+    /// `(offset, length)` from the kext's base: sorted by offset, disjoint,
+    /// none empty, and each within the executable. Placing the kext
+    /// re-encodes no `adrp` in them, since a data word there can have an
+    /// `adrp`'s bit pattern.
     pub data_in_code: Vec<(u64, u64)>,
     /// The symbol table's `(symoff, nsyms, stroff)`, for [`Kext::exports`].
     symtab: (usize, usize, usize),
@@ -390,7 +403,12 @@ impl<'a> Kext<'a> {
                     for e in table.as_chunks::<8>().0 {
                         let start = u64::from(u32::from_le_bytes([e[0], e[1], e[2], e[3]]));
                         let len = u64::from(u16::from_le_bytes([e[4], e[5]]));
-                        data_in_code.push((start, len));
+                        if start + len > d.len() as u64 {
+                            return Err(Error::DataInCodeOutside { at: start, len });
+                        }
+                        if len > 0 {
+                            data_in_code.push((start, len));
+                        }
                     }
                 }
                 _ => {}
@@ -404,7 +422,16 @@ impl<'a> Kext<'a> {
             return Err(Error::HeaderOutside);
         }
         let (fixups, imports) = parse_chained(d, chained.ok_or(Error::NoFixups)?)?;
+        // Sorted and with overlapping and touching ranges merged, so that the
+        // first range that ends past a word is the only one that can hold it.
         data_in_code.sort_unstable();
+        data_in_code.dedup_by(|&mut (at, len), (prev_at, prev_len)| {
+            let joins = at <= *prev_at + *prev_len;
+            if joins {
+                *prev_len = (*prev_len).max(at + len - *prev_at);
+            }
+            joins
+        });
         let (symoff, nsyms, stroff) = symtab.ok_or(Error::NoKmodInfo)?;
         let kmod_info =
             find_symbol(d, symoff, nsyms, stroff, b"_kmod_info")?.ok_or(Error::NoKmodInfo)?;
@@ -683,6 +710,68 @@ pub(crate) mod tests {
         put(&mut d, h + 0x78, &0x2000u64.to_le_bytes());
         put(&mut d, h + 0x80, b"\0_kmod_info\0");
         d
+    }
+
+    /// [`kext`] with a fifth load command, `LC_DATA_IN_CODE`, whose table of
+    /// `(offset, length)` entries follows the file's bytes.
+    pub(crate) fn with_data_in_code(entries: &[(u32, u16)]) -> Vec<u8> {
+        let mut d = kext();
+        let table = d.len() as u32;
+        let size = 8 * entries.len() as u32;
+        // The fifth command goes after the four, which end at 216.
+        for (at, v) in [
+            (16, 5),
+            (216, LC_DATA_IN_CODE),
+            (220, 16),
+            (224, table),
+            (228, size),
+        ] {
+            d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for &(at, len) in entries {
+            d.extend(at.to_le_bytes());
+            d.extend(len.to_le_bytes());
+            d.extend(1u16.to_le_bytes()); // DICE_KIND_DATA
+        }
+        d
+    }
+
+    /// The data-in-code ranges come out sorted and disjoint: overlapping
+    /// and touching ranges merged, and empty ones dropped.
+    #[test]
+    fn data_in_code_ranges_are_sorted_and_disjoint() {
+        let d = with_data_in_code(&[
+            (0x400, 4),
+            (0x104, 4),
+            (0x300, 0),
+            (0x200, 8),
+            (0x100, 0x100),
+        ]);
+        let k = Kext::parse(&d).unwrap();
+        assert_eq!(k.data_in_code, [(0x100, 0x108), (0x400, 4)]);
+    }
+
+    /// A data-in-code range past the end of the executable is refused,
+    /// while one that ends at the end is read.
+    #[test]
+    fn data_in_code_range_past_the_file_is_an_error() {
+        // Two entries make the file 0x4090 + 16 bytes long.
+        let end = 0x40a0;
+        let d = with_data_in_code(&[(end - 8, 8), (0x100, 4)]);
+        assert_eq!(d.len(), end as usize);
+        assert!(Kext::parse(&d).is_ok());
+        let d = with_data_in_code(&[(end - 8, 9), (0x100, 4)]);
+        assert_eq!(
+            Kext::parse(&d).err(),
+            Some(Error::DataInCodeOutside {
+                at: u64::from(end) - 8,
+                len: 9
+            })
+        );
+        assert_eq!(
+            Error::DataInCodeOutside { at: 0x4098, len: 9 }.to_string(),
+            "the executable's data-in-code range at 0x4098, 9 bytes long, runs past its end"
+        );
     }
 
     #[test]

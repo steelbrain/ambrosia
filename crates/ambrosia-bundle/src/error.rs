@@ -319,6 +319,10 @@ impl fmt::Display for Error {
                         "a chained fixup's slot at {at:#x} is not 4-byte aligned; the firmware's \
                          chains step from slot to slot in 4-byte strides"
                     ),
+                    kext::Error::DataInCodeOutside { at, len } => format!(
+                        "its LC_DATA_IN_CODE range at {at:#x}, {len} bytes long, runs past the \
+                         end of the file"
+                    ),
                     kext::Error::MultiStart => {
                         "a page of its chained fixups has more than one chain start, which the \
                          firmware doesn't follow"
