@@ -100,9 +100,13 @@ impl Node {
         if least > (data.len() - *at) as u64 {
             return Err(Error::Truncated { at: *at });
         }
+        // The lists grow as entries are read, not reserved from the counts:
+        // a parsed node takes 48 bytes for the 8 its count is checked
+        // against, and every level of the tree would reserve again for the
+        // same remaining bytes.
         let mut node = Node {
-            properties: Vec::with_capacity(nprops as usize),
-            children: Vec::with_capacity(nchildren as usize),
+            properties: Vec::new(),
+            children: Vec::new(),
         };
         for _ in 0..nprops {
             let raw = data
