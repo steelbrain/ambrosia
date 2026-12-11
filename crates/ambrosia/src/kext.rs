@@ -196,6 +196,11 @@ pub struct Kext<'a> {
     pub imports: Vec<String>,
     /// The kext-relative offset of `_kmod_info`.
     pub kmod_info: u64,
+    /// The ranges of its code that `LC_DATA_IN_CODE` marks as data, as
+    /// `(offset, length)` from the kext's base, sorted by offset. Placing the
+    /// kext re-encodes no `adrp` in them, since a data word there can have
+    /// an `adrp`'s bit pattern.
+    pub data_in_code: Vec<(u64, u64)>,
     /// The symbol table's `(symoff, nsyms, stroff)`, for [`Kext::exports`].
     symtab: (usize, usize, usize),
 }
@@ -270,6 +275,7 @@ impl<'a> Kext<'a> {
         let mut segments = Vec::new();
         let mut chained = None;
         let mut symtab = None;
+        let mut data_in_code = Vec::new();
         let mut at = 32;
         for _ in 0..ncmds {
             let cmd = u32_at(d, at)?;
@@ -336,6 +342,19 @@ impl<'a> Kext<'a> {
                         u32_at(d, at + 16)? as usize, // stroff
                     ));
                 }
+                LC_DATA_IN_CODE => {
+                    // data_in_code_entry: a 32-bit file offset, which is the
+                    // address in a segment Ambrosia places, a 16-bit length
+                    // and a 16-bit kind.
+                    let off = u32_at(d, at + 8)? as usize;
+                    let size = u32_at(d, at + 12)? as usize;
+                    let table = d.get(off..off + size).ok_or(Error::Truncated)?;
+                    for e in table.as_chunks::<8>().0 {
+                        let start = u64::from(u32::from_le_bytes([e[0], e[1], e[2], e[3]]));
+                        let len = u64::from(u16::from_le_bytes([e[4], e[5]]));
+                        data_in_code.push((start, len));
+                    }
+                }
                 _ => {}
             }
             at += size;
@@ -347,6 +366,7 @@ impl<'a> Kext<'a> {
             return Err(Error::HeaderOutside);
         }
         let (fixups, imports) = parse_chained(d, chained.ok_or(Error::NoFixups)?)?;
+        data_in_code.sort_unstable();
         let (symoff, nsyms, stroff) = symtab.ok_or(Error::NoKmodInfo)?;
         let kmod_info =
             find_symbol(d, symoff, nsyms, stroff, b"_kmod_info")?.ok_or(Error::NoKmodInfo)?;
@@ -356,6 +376,7 @@ impl<'a> Kext<'a> {
             fixups,
             imports,
             kmod_info,
+            data_in_code,
             symtab: (symoff, nsyms, stroff),
         })
     }
@@ -533,10 +554,10 @@ fn parse_chained(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const LINKEDIT: usize = 0x4000;
+    pub(crate) const LINKEDIT: usize = 0x4000;
     /// The fixups blob's header fields, from the start of `__LINKEDIT`.
     const IMPORTS_FORMAT: usize = LINKEDIT + 20;
     const SYMBOLS_FORMAT: usize = LINKEDIT + 24;
@@ -553,7 +574,7 @@ mod tests {
     /// A kext as the static linker lays one out: `__TEXT` holding a chain of a
     /// rebase, a bind, an auth-rebase and an auth-bind, and `__LINKEDIT`
     /// holding its chained fixups, two imports and a `_kmod_info` symbol.
-    fn kext() -> Vec<u8> {
+    pub(crate) fn kext() -> Vec<u8> {
         fn put(d: &mut [u8], at: usize, b: &[u8]) {
             d[at..at + b.len()].copy_from_slice(b);
         }

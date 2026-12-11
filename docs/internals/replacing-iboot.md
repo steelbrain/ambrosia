@@ -124,7 +124,9 @@ points at its header, `LC_DYLD_CHAINED_FIXUPS`, `LC_SYMTAB` and `LC_UUID`.
 - re-encodes the page immediates of the kext's `adrp` instructions, since
   merging moved its segments to new distances from each other. Every
   segment starts on a 16 KiB boundary, so the low 12 bits of each address,
-  which the companion `add` or `ldr` carries, stay right;
+  which the companion `add` or `ldr` carries, stay right. Words in the
+  ranges the kext's `LC_DATA_IN_CODE` marks as data are left as they are,
+  whatever their bits;
 - rewrites the kext's own header to the placed addresses and marks it
   `MH_DYLIB_IN_CACHE`, as a kext in a collection is marked, so the kernel
   slides it in place instead of relocating it as a standalone image. Its

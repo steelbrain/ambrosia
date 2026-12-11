@@ -186,7 +186,8 @@ pub(crate) fn place_one(
 /// `adrp` with its companion, which a compiler may schedule far away or past a
 /// branch; pointer references, by contrast, are the chained fixups, applied
 /// separately. An `adrp` whose page is not in one of the kext's placed segments
-/// is left unchanged.
+/// is left unchanged, and so is a word in a range the kext's `LC_DATA_IN_CODE`
+/// marks as data, which can have an `adrp`'s bits without being one.
 fn relink_adrp(new: &mut [u8], p: &Placement, k: &kext::Kext<'_>) -> Result<(), KextError> {
     for seg in k
         .segments
@@ -200,11 +201,12 @@ fn relink_adrp(new: &mut [u8], p: &Placement, k: &kext::Kext<'_>) -> Result<(), 
         for (i, word) in code.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let i = 4 * i as u64;
             let w = u32::from_le_bytes(*word);
-            // ADRP (bit 31 set); ADR (bit 31 clear) is not page-relative.
-            if w & 0x9f00_0000 == 0x9000_0000 {
+            let pc = seg.vmaddr.wrapping_add(i);
+            // ADRP (bit 31 set); ADR (bit 31 clear) is not page-relative. A
+            // word the kext marks as data is no instruction, whatever its bits.
+            if w & 0x9f00_0000 == 0x9000_0000 && !in_data(&k.data_in_code, pc) {
                 let imm = (((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3);
                 let imm = i64::from((imm as i32) << 11 >> 11); // sign-extend 21 bits
-                let pc = seg.vmaddr.wrapping_add(i);
                 let page = (pc & !0xfff).wrapping_add((imm << 12) as u64);
                 // The page's collection address; a page outside the kext's
                 // placed segments is left as is.
@@ -220,6 +222,16 @@ fn relink_adrp(new: &mut [u8], p: &Placement, k: &kext::Kext<'_>) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Whether the 4 bytes at kext-relative `pc` overlap one of `ranges`, the
+/// kext's data-in-code ranges as `(offset, length)`, sorted by offset.
+fn in_data(ranges: &[(u64, u64)], pc: u64) -> bool {
+    // The first range that ends past `pc` is the only one that can hold it.
+    let i = ranges.partition_point(|&(at, len)| at.saturating_add(len) <= pc);
+    ranges
+        .get(i)
+        .is_some_and(|&(at, _)| at < pc.saturating_add(4))
 }
 
 /// Rewrites a placed kext's sub-header (at its `__TEXT`'s placed position) so
@@ -319,6 +331,74 @@ fn rewrite_sub_header(new: &mut [u8], p: &Placement) -> Result<(), KextError> {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// An `adrp` is re-encoded for the segments' new distances, but a data
+    /// word with an `adrp`'s bit pattern in a range `LC_DATA_IN_CODE` marks
+    /// is left as it is.
+    #[test]
+    fn relink_adrp_skips_data_in_code() {
+        use crate::kext::tests::{LINKEDIT, kext};
+        let mut exe = kext();
+        let put32 =
+            |d: &mut [u8], at: usize, v: u32| d[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        // __TEXT, whose command is at 32, made executable.
+        put32(&mut exe, 32 + 60, 5);
+        // adrp x0, the page after this one, at 0x1800, and the same word as
+        // data at 0x1900.
+        let adrp = 0x9000_0000u32 | 1 << 29;
+        put32(&mut exe, 0x1800, adrp);
+        put32(&mut exe, 0x1900, adrp);
+        // A fifth load command, LC_DATA_IN_CODE, after the four at 216, with
+        // one entry: 4 bytes of data at 0x1900.
+        put32(&mut exe, 16, 5);
+        put32(&mut exe, 216, 0x29);
+        put32(&mut exe, 220, 16);
+        put32(&mut exe, 224, (LINKEDIT + 0x90) as u32);
+        put32(&mut exe, 228, 8);
+        exe.extend(0x1900u32.to_le_bytes());
+        exe.extend(4u16.to_le_bytes());
+        exe.extend(1u16.to_le_bytes());
+        let k = kext::Kext::parse(&exe).unwrap();
+        assert_eq!(k.data_in_code, [(0x1900, 4)]);
+
+        // __TEXT's first 8 KiB stay at 0x10000 and the rest go to 0x20000.
+        let seg = |fileoff, va| Seg {
+            fileoff,
+            filesize: 0x2000,
+            vmsize: 0x2000,
+            pos: fileoff,
+            va,
+        };
+        let p = Placement {
+            segs: vec![seg(0, 0x10000), seg(0x2000, 0x20000)],
+            load_addr: 0x10000,
+            code_size: 0x12000,
+            kmod_addr: 0x22000,
+        };
+        let mut new = exe[..0x4000].to_vec();
+        relink_adrp(&mut new, &p, &k).unwrap();
+        let word = |at: usize| u32::from_le_bytes(new[at..at + 4].try_into().unwrap());
+        // From the page 0x11000 to the page 0x20000: 15 pages, immlo 3 and
+        // immhi 3.
+        assert_eq!(word(0x1800), 0x9000_0000 | 3 << 29 | 3 << 5);
+        assert_eq!(word(0x1900), adrp);
+    }
+
+    #[test]
+    fn in_data_finds_overlapping_ranges() {
+        let ranges = [(0x100, 8), (0x200, 2)];
+        for (pc, want) in [
+            (0xfc, false),
+            (0xfd, true),
+            (0x104, true),
+            (0x108, false),
+            (0x1fe, true),
+            (0x202, false),
+        ] {
+            assert_eq!(in_data(&ranges, pc), want, "{pc:#x}");
+        }
+        assert!(!in_data(&[], 0x100));
+    }
 
     /// A fixup offset into a segment's zerofill tail, past `filesize` but
     /// within `vmsize`, maps through the placement, because the collection

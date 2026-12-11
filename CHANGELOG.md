@@ -46,6 +46,10 @@ release's image is published with the release.
   4-byte aligned stops the boot with a line that names the segment or
   slot, rather than being placed at wrong addresses
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- Placing a kext leaves alone the words its `LC_DATA_IN_CODE` marks as
+  data, where re-encoding the `adrp`s rewrote any data word with an
+  `adrp`'s bits
+  ([docs/internals/replacing-iboot.md](docs/internals/replacing-iboot.md#the-auxiliary-kernel-collection)).
 
 ## 0.1.3 - Restore boot and multiple displays
 
