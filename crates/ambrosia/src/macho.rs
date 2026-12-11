@@ -38,6 +38,7 @@ pub const MH_FILESET: u32 = 12;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_SYMTAB: u32 = 0x2;
 const LC_UNIXTHREAD: u32 = 0x5;
+const LC_UUID: u32 = 0x1b;
 const LC_FILESET_ENTRY: u32 = 0x8000_0035;
 const ARM_THREAD_STATE64: u32 = 6;
 
@@ -99,6 +100,10 @@ pub struct Header {
     /// The entry point, at the file's link address, if it has one: a kernel
     /// collection and its kernel do, its kexts don't.
     pub entry: Option<u64>,
+    /// The file's identity, from its first `LC_UUID` that holds all 16
+    /// bytes, if it has one. An Auxiliary KC names the Boot KC it was built
+    /// against by it.
+    pub uuid: Option<[u8; 16]>,
 }
 
 fn u32_at(d: &[u8], at: usize) -> Result<u32, Error> {
@@ -159,6 +164,7 @@ impl Header {
             segments: Vec::new(),
             entries: Vec::new(),
             entry: None,
+            uuid: None,
         };
         for (cmd, c) in load_commands(d)? {
             match cmd {
@@ -181,6 +187,9 @@ impl Header {
                 // arm_thread_state64: x0 to x28, fp, lr, sp, pc, cpsr.
                 LC_UNIXTHREAD if u32_at(c, 8)? == ARM_THREAD_STATE64 => {
                     h.entry = Some(u64_at(c, 16 + 32 * 8)?);
+                }
+                LC_UUID if h.uuid.is_none() => {
+                    h.uuid = c.get(8..24).and_then(|u| u.try_into().ok());
                 }
                 _ => {}
             }
@@ -259,18 +268,12 @@ pub(crate) fn load_commands(d: &[u8]) -> Result<Vec<(u32, &[u8])>, Error> {
 /// header offset in it. A later entry's definition of a name overwrites an
 /// earlier one.
 fn entry_symbols(d: &[u8], fo: usize, syms: &mut BTreeMap<String, u64>) -> Result<(), Error> {
-    let ncmds = u32_at(d, fo.saturating_add(16))? as usize;
-    let mut at = fo.saturating_add(32);
-    for _ in 0..ncmds {
-        let cmd = u32_at(d, at)?;
-        let size = u32_at(d, at + 4)? as usize;
-        if size < 8 {
-            return Err(Error::Truncated);
-        }
+    for (cmd, c) in load_commands(d.get(fo..).ok_or(Error::Truncated)?)? {
         if cmd == LC_SYMTAB {
-            let symoff = u32_at(d, at + 8)? as usize;
-            let nsyms = u32_at(d, at + 12)? as usize;
-            let stroff = u32_at(d, at + 16)? as usize;
+            // The table's offsets are the collection's, not the entry's.
+            let symoff = u32_at(c, 8)? as usize;
+            let nsyms = u32_at(c, 12)? as usize;
+            let stroff = u32_at(c, 16)? as usize;
             for i in 0..nsyms {
                 let e = symoff + 16 * i;
                 let strx = stroff + u32_at(d, e)? as usize;
@@ -286,7 +289,6 @@ fn entry_symbols(d: &[u8], fo: usize, syms: &mut BTreeMap<String, u64>) -> Resul
                 }
             }
         }
-        at += size;
     }
     Ok(())
 }
@@ -453,6 +455,40 @@ mod tests {
         assert_eq!(all.get("_foo"), Some(&0x1000));
         assert_eq!(all.get("_bar"), Some(&0x2000));
         assert_eq!(all.get("_dup"), Some(&0xaaaa));
+    }
+
+    /// A member whose load commands run past its own `sizeofcmds` is refused
+    /// when its symbols are read, as the collection's own header is when it
+    /// is parsed.
+    #[test]
+    fn member_commands_past_its_sizeofcmds() {
+        let mut d = header(&[fileset_entry("com.apple.kernel", 0, 88)]);
+        d.extend(submacho(144, 1, 160, 2));
+        d.extend(nlist(1, 0x1000));
+        d.extend(b"\0_a\0");
+        let h = Header::parse(&d).unwrap();
+        assert_eq!(h.all_symbols(&d).unwrap().get("_a"), Some(&0x1000));
+        // The member's sizeofcmds, at 88 + 20, four bytes short of its
+        // LC_SYMTAB.
+        d[108..112].copy_from_slice(&20u32.to_le_bytes());
+        assert_eq!(h.all_symbols(&d).unwrap_err(), Error::Truncated);
+    }
+
+    /// The header's identity is its first `LC_UUID` that holds all 16 bytes.
+    #[test]
+    fn uuid_from_lc_uuid() {
+        let uuid = |size: u32, fill: u8| {
+            let mut c = Vec::new();
+            c.extend(LC_UUID.to_le_bytes());
+            c.extend(size.to_le_bytes());
+            c.resize(size as usize, fill);
+            c
+        };
+        let parse = |cmds: &[Vec<u8>]| Header::parse(&header(cmds)).unwrap().uuid;
+        assert_eq!(parse(&[segment("__TEXT", 0, 0x4000)]), None);
+        assert_eq!(parse(&[uuid(24, 7), uuid(24, 9)]), Some([7; 16]));
+        assert_eq!(parse(&[uuid(16, 7)]), None);
+        assert_eq!(parse(&[uuid(16, 7), uuid(24, 9)]), Some([9; 16]));
     }
 
     /// A symbol whose name lies past the file is an error, not a panic.

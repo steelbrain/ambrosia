@@ -1020,12 +1020,11 @@ pub fn prepare(
     let (aux_image, placed): (Option<Vec<u8>>, Vec<PlacedKext<'_>>) = if aux_kexts.is_empty() {
         (None, Vec::new())
     } else {
-        let boot_uuid = crate::auxkc::boot_kc_uuid(kc)
+        let boot = Header::parse(kc).map_err(Error::Kernel)?;
+        let boot_uuid = boot
+            .uuid
             .ok_or(Error::Place("the kernel collection has no LC_UUID"))?;
-        let symbols = Header::parse(kc)
-            .map_err(Error::Kernel)?
-            .all_symbols(kc)
-            .map_err(Error::Kernel)?;
+        let symbols = boot.all_symbols(kc).map_err(Error::Kernel)?;
         // Each kext's slid sub-header address and the span of its segments,
         // for the handover, as the build placed them: the kernel loads the
         // AuxKC at aux_va, so a kext's runtime header is aux_va plus its

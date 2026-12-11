@@ -62,6 +62,16 @@ release's image is published with the release.
   later, with a line about the kernel collection, and one that gave more
   was placed as it was
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A kernel collection one of whose members' load commands run past that
+  member's `sizeofcmds`, or whose `LC_SYMTAB` is too short for its fields,
+  stops a boot that reads the collection's symbols, for `Kernel` > `Add`,
+  `Redirect` or `ExportVtableDiscriminators`, with
+  `the kernel collection can't be read: a load command, symbol or name runs past the end of its header or file`,
+  where the symbols were read from the bytes past it. An `LC_UUID` too
+  short to hold its 16 bytes is passed over, where the bytes past it were
+  taken for the collection's identity; with no other, a boot with kexts
+  stops with
+  `can't build the Auxiliary KC: the kernel collection has no LC_UUID`.
 - A kext executable built for another architecture than arm64e stops the
   boot with `kext <id>: the executable is built for <arch>, not arm64e`
   ([docs/configuration.md](docs/configuration.md#kernel--add)).

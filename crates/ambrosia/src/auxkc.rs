@@ -66,19 +66,6 @@ fn page_up(n: u64) -> Option<u64> {
     n.checked_next_multiple_of(PAGE)
 }
 
-/// The Boot KC's `LC_UUID` (16 bytes), read from its header.
-pub fn boot_kc_uuid(kc: &[u8]) -> Option<[u8; 16]> {
-    let ncmds = get_u32(kc, 16) as usize;
-    let mut at = 32;
-    for _ in 0..ncmds {
-        if get_u32(kc, at) == LC_UUID {
-            return kc.get(at + 8..at + 24).map(|s| s.try_into().unwrap());
-        }
-        at += get_u32(kc, at + 4) as usize;
-    }
-    None
-}
-
 /// The boot's error for kext `id`'s `e`.
 fn kext_error(id: &str, e: KextError) -> Error {
     Error::Kext(id.into(), e)
