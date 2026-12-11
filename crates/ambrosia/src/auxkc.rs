@@ -682,10 +682,8 @@ pub fn build<'a>(
     put_u32(&mut new, 0, MH_MAGIC_64);
     for at in [4, 8] {
         // cputype (arm64), cpusubtype (arm64e)
-        let v = bytes::u32_at(exe0, at).ok_or(kext_error(
-            placed[0].id,
-            KextError::Exe(kext::Error::Truncated),
-        ))?;
+        let v = bytes::u32_at(exe0, at)
+            .ok_or_else(|| kext_error(placed[0].id, KextError::Exe(kext::Error::Truncated)))?;
         put_u32(&mut new, at, v);
     }
     put_u32(&mut new, 12, MH_FILESET);
