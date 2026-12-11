@@ -76,8 +76,9 @@ as two kexts of the same name, are refused too.
 - That executable is a thin arm64e Mach-O, and `ambrosia::kext` reads it:
   an `MH_KEXT_BUNDLE` with chained fixups and a `_kmod_info` symbol, whose
   header and load commands lie in its segment at file offset 0.
-- `ambrosia::auxkc` can lay the kexts out in the Auxiliary kernel
-  collection, as the firmware sizes it before it reads the guest's disk:
+- `ambrosia::auxkc` can lay the kexts not marked `Early` out in the
+  Auxiliary kernel collection, as the firmware sizes it before it reads
+  the guest's disk:
   each executable's segments with contents, but `__LINKEDIT`, start with the
   one at file offset 0 and are each `__TEXT`, `__TEXT_EXEC`,
   `__DATA_CONST`, `__OBJC_CONST` or `__DATA`, and the fields of its
@@ -101,7 +102,9 @@ checks these only at boot:
 - each symbol a kext imports, which the kernel collection or another kext
   in the configuration must define;
 - each patch's `Identifier`, which must name an entry of the kernel
-  collection;
+  collection, and each redirect's `Identifier`, `Symbol` and `To`;
+- whether each kext marked `Early` fits the room the Boot KC's segments
+  have left, and that its identifier is not the Boot KC's already;
 - each symbol `ExportVtableDiscriminators` names, which the kernel
   collection must define;
 - `Graphics` > `DisplayNode`, which must not name a node the guest's

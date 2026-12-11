@@ -515,6 +515,28 @@ fn configuration_errors() {
         "config.plist: Kernel.Add[0].Enabled is not a boolean",
     );
     refused(
+        "early",
+        b"<dict><key>Kernel</key><dict><key>Add</key><array><dict><key>BundlePath</key>\
+              <string>Kexts/A.kext</string><key>Early</key><string>yes</string></dict>\
+              </array></dict></dict>",
+        |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Add[0].Early"),
+        "config.plist: Kernel.Add[0].Early is not a boolean",
+    );
+    refused(
+        "redirect",
+        b"<dict><key>Kernel</key><dict><key>Redirect</key><dict/></dict></dict>",
+        |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Redirect"),
+        "config.plist: Kernel.Redirect is not an array",
+    );
+    refused(
+        "redirect-symbol",
+        b"<dict><key>Kernel</key><dict><key>Redirect</key><array><dict><key>Identifier</key>\
+              <string>com.apple.kernel</string><key>To</key><string>_g</string></dict>\
+              </array></dict></dict>",
+        |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Redirect[0].Symbol"),
+        "config.plist: Kernel.Redirect[0].Symbol is missing or not a string",
+    );
+    refused(
         "patch",
         b"<dict><key>Kernel</key><dict><key>Patch</key><array><dict><key>Identifier</key>\
               <string>x</string><key>Find</key><data>AQ==</data><key>Replace</key>\

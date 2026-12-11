@@ -103,11 +103,11 @@ fn expected(key: &str) -> (&'static str, bool) {
     match name {
         "DisplayNode" => ("a string, or an array of strings", false),
         "Kernel" | "Graphics" => ("a dictionary", false),
-        "Add" | "Patch" | "ExportVtableDiscriminators" => ("an array", false),
-        "Enabled" => ("a boolean, <true/> or <false/>", false),
+        "Add" | "Patch" | "Redirect" | "ExportVtableDiscriminators" => ("an array", false),
+        "Enabled" | "Early" => ("a boolean, <true/> or <false/>", false),
         "Find" | "Replace" => ("data, base64 in <data>", true),
         "Count" => ("an integer", false),
-        "BundlePath" | "Identifier" | "CFBundleIdentifier" => ("a string", true),
+        "BundlePath" | "Identifier" | "Symbol" | "To" | "CFBundleIdentifier" => ("a string", true),
         _ => ("a string", false),
     }
 }

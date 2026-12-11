@@ -93,11 +93,14 @@ pub fn check(archive: &[u8]) -> Result<Summary, Error> {
             check_executable(&executable_path(k), exe)?;
         }
     }
-    // The firmware lays out every kext with an executable in the Auxiliary
-    // KC, and sizes that layout before it reads the guest's kernel.
+    // The firmware lays out every kext with an executable that isn't marked
+    // Early in the Auxiliary KC, and sizes that layout before it reads the
+    // guest's kernel. An early kext's room is the guest's Boot KC's, which
+    // only the boot sees.
     let aux: Vec<auxkc::KextInput<'_>> = config
         .kexts
         .iter()
+        .filter(|k| !k.early)
         .filter_map(|k| {
             Some(auxkc::KextInput {
                 id: &k.id,

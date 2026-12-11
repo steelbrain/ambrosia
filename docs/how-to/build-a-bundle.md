@@ -107,13 +107,14 @@ ambrosia-bundle: Kexts/Other.kext is in the bundle, but config.plist doesn't nam
 
 `check` runs the same checks on a bundle that exists, however it was built.
 Both commands read the bundle as Ambrosia does: the archive,
-`config.plist` and each kext's Info.plist, each kext's executable and its
-layout in the Auxiliary kernel collection, as Ambrosia sizes that
-collection, and the driver module, as the loader checks it before it loads
-it.
+`config.plist` and each kext's Info.plist, each kext's executable and,
+for a kext not marked `Early`, its layout in the Auxiliary kernel
+collection, as Ambrosia sizes that collection, and the driver module, as
+the loader checks it before it loads it.
 
 They can't check what depends on the guest, which only the boot has: the
-symbols a kext imports, the entries a patch's `Identifier` names, the
+symbols a kext imports, the entries a patch's `Identifier` names, what
+a redirect names, whether an early kext fits the guest's Boot KC, the
 symbols `ExportVtableDiscriminators` names, a `DisplayNode` name the
 guest's device tree already has, how many displays the graphics device
 drives, and whether the kexts fit in RAM beside the
