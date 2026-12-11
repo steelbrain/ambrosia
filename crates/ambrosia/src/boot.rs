@@ -1316,10 +1316,13 @@ pub(crate) fn insert_prelink(
     let array = find(&text[marker..], b"<array>").ok_or(Error::NoPrelinkArray)? + marker;
     let at = array + "<array>".len();
     let add: usize = dicts.iter().map(|d| d.len()).sum();
-    if used + add > seg.len() {
+    // The text grows by `add` and keeps its NUL, which the shift moves past
+    // the old one: the slack after it needn't be zero.
+    if used + add >= seg.len() {
         return Err(Error::NoRoom);
     }
     seg.copy_within(at..used, at + add);
+    seg[used + add] = 0;
     let mut w = at;
     for d in dicts {
         seg[w..w + d.len()].copy_from_slice(d.as_bytes());
@@ -1425,6 +1428,30 @@ mod tests {
         assert_eq!(
             insert_prelink(&mut seg, (0, 256), &["<dict/>".into()]),
             Err(Error::NoPrelinkArray)
+        );
+    }
+
+    #[test]
+    fn insert_prelink_keeps_the_nul() {
+        let plist = b"<key>_PrelinkInfoDictionary</key><array></array>";
+        let add = "<dict/>";
+        // Room for the text, the dictionary and the NUL, with the slack past
+        // the old NUL not zero: the text still ends in a NUL.
+        let len = plist.len() + add.len() + 1;
+        let mut seg = alloc::vec![0xffu8; len];
+        seg[..plist.len()].copy_from_slice(plist);
+        seg[plist.len()] = 0;
+        insert_prelink(&mut seg, (0, len as u64), &[add.into()]).unwrap();
+        assert_eq!(
+            &seg[..],
+            b"<key>_PrelinkInfoDictionary</key><array><dict/></array>\0"
+        );
+        // One byte less fits the text but not its NUL.
+        let mut seg = alloc::vec![0u8; len - 1];
+        seg[..plist.len()].copy_from_slice(plist);
+        assert_eq!(
+            insert_prelink(&mut seg, (0, len as u64 - 1), &[add.into()]),
+            Err(Error::NoRoom)
         );
     }
 
