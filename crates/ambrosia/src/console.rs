@@ -77,6 +77,42 @@ pub fn check(fb: &Framebuffer, (base, size): (u64, u64)) -> Result<(), Unusable>
     }
 }
 
+/// Why the boot goes on without a display after a graphics driver module's
+/// entry point returned. Its text is what the boot log says after
+/// `graphics driver: `.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoDisplay {
+    /// The entry point returned this, not 0: the module drives no display.
+    Status(i32),
+    /// The framebuffer the module filled in can't be drawn on.
+    Unusable(Framebuffer, Unusable),
+}
+
+impl fmt::Display for NoDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoDisplay::Status(status) => write!(f, "no display ({status})"),
+            NoDisplay::Unusable(fb, e) => write!(
+                f,
+                "its framebuffer, {}x{} at {:#x} with stride {}, can't be used: {e}",
+                fb.width, fb.height, fb.base, fb.stride
+            ),
+        }
+    }
+}
+
+/// The display the boot takes from a module whose entry point returned
+/// `status` and filled in `fb`: the framebuffer, if the status is 0 and
+/// [`check`] passes it for `window`, the PCIe window as (base, size).
+/// Without one, the boot goes on with no console, which is no error.
+pub fn display(status: i32, fb: Framebuffer, window: (u64, u64)) -> Result<Framebuffer, NoDisplay> {
+    if status != 0 {
+        return Err(NoDisplay::Status(status));
+    }
+    check(&fb, window).map_err(|e| NoDisplay::Unusable(fb, e))?;
+    Ok(fb)
+}
+
 /// The console, drawing through `P`.
 pub struct Console<P> {
     pixels: P,
@@ -255,5 +291,39 @@ mod tests {
         assert_eq!(bad(|f| f.base = 0xffff_f000), Unusable::OutsideWindow);
         assert_eq!(bad(|f| f.base = 0x4000_0000), Unusable::OutsideWindow);
         assert_eq!(bad(|f| f.base = u64::MAX - 3), Unusable::OutsideWindow);
+    }
+
+    /// The three outcomes of a module's return, with the boot log's words
+    /// for the two without a display.
+    #[test]
+    fn display_takes_a_usable_framebuffer_from_status_0() {
+        let window = (0x5000_0000, 0x1fff_0000);
+        let fb = Framebuffer {
+            base: 0x6000_0000,
+            width: 1024,
+            height: 768,
+            stride: 4096,
+            displays: 1,
+        };
+        assert_eq!(display(0, fb, window), Ok(fb));
+
+        let none = display(1, fb, window).unwrap_err();
+        assert_eq!(none, NoDisplay::Status(1));
+        assert_eq!(none.to_string(), "no display (1)");
+
+        let outside = Framebuffer {
+            base: 0x7000_0000,
+            ..fb
+        };
+        let unusable = display(0, outside, window).unwrap_err();
+        assert_eq!(
+            unusable,
+            NoDisplay::Unusable(outside, Unusable::OutsideWindow)
+        );
+        assert_eq!(
+            unusable.to_string(),
+            "its framebuffer, 1024x768 at 0x70000000 with stride 4096, can't be used: it is \
+             not wholly inside the PCIe window"
+        );
     }
 }

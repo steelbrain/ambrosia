@@ -89,19 +89,11 @@ pub fn start(
         let entry = core::mem::transmute::<*const (), Entry>(entry as *const ());
         entry(&services, &mut fb)
     };
-    if status != 0 {
-        log!("graphics driver: no display ({status})");
-        return Ok(None);
+    match console::display(status, fb, window) {
+        Ok(fb) => Ok(Some(fb)),
+        Err(why) => {
+            log!("graphics driver: {why}");
+            Ok(None)
+        }
     }
-    if let Err(e) = console::check(&fb, window) {
-        log!(
-            "graphics driver: its framebuffer, {}x{} at {:#x} with stride {}, can't be used: {e}",
-            fb.width,
-            fb.height,
-            fb.base,
-            fb.stride
-        );
-        return Ok(None);
-    }
-    Ok(Some(fb))
 }
