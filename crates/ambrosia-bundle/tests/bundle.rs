@@ -178,7 +178,7 @@ fn inputs(dir: &Dir) -> Inputs {
         kexts: vec![write_kext(
             dir,
             "in/A.kext",
-            "ai.aneesiqbal.ambrosia.test.a",
+            "org.example.test.a",
             &kext_executable(),
         )],
         drivers: vec![dir.write("in/d.elf", &driver_module())],
@@ -210,7 +210,7 @@ fn the_firmware_reads_what_create_writes() {
     let c = Config::read(&b).unwrap();
     assert_eq!(c.kexts.len(), 1);
     assert_eq!(c.kexts[0].path, "Kexts/A.kext");
-    assert_eq!(c.kexts[0].id, "ai.aneesiqbal.ambrosia.test.a");
+    assert_eq!(c.kexts[0].id, "org.example.test.a");
     let exe = c.kexts[0].executable.unwrap();
     assert_eq!(exe, kext_executable());
     kext::Kext::parse(exe).unwrap();
@@ -220,7 +220,7 @@ fn the_firmware_reads_what_create_writes() {
 
     assert_eq!(summary.len, archive.len());
     assert_eq!(summary.files, 4);
-    assert_eq!(summary.kexts[0].id, "ai.aneesiqbal.ambrosia.test.a");
+    assert_eq!(summary.kexts[0].id, "org.example.test.a");
     assert_eq!(summary.driver.as_deref(), Some("Drivers/d.elf"));
     assert_eq!(check(&archive).unwrap(), summary);
 }
@@ -277,7 +277,7 @@ fn the_same_inputs_give_the_same_bytes() {
     .unwrap();
     two.write(
         "k/A.kext/Contents/Info.plist",
-        &info_plist("ai.aneesiqbal.ambrosia.test.a", Some("K")),
+        &info_plist("org.example.test.a", Some("K")),
     );
     let config = two.write(
         "renamed.plist",
@@ -327,12 +327,7 @@ fn a_disabled_kext_may_be_left_out() {
     .unwrap();
     assert!(s.kexts.is_empty());
     // And given, it is named, so it may go in too.
-    let kexts = vec![write_kext(
-        &dir,
-        "Off.kext",
-        "ai.aneesiqbal.ambrosia.test.off",
-        b"",
-    )];
+    let kexts = vec![write_kext(&dir, "Off.kext", "org.example.test.off", b"")];
     let (_, s) = create(&Inputs {
         config,
         kexts,
@@ -346,11 +341,11 @@ fn a_disabled_kext_may_be_left_out() {
 fn a_plugin_of_a_named_kext_is_named() {
     let dir = Dir::new("plugin");
     let exe = kext_executable();
-    let a = write_kext(&dir, "A.kext", "ai.aneesiqbal.ambrosia.test.a", &exe);
+    let a = write_kext(&dir, "A.kext", "org.example.test.a", &exe);
     write_kext(
         &dir,
         "A.kext/Contents/PlugIns/B.kext",
-        "ai.aneesiqbal.ambrosia.test.b",
+        "org.example.test.b",
         &exe,
     );
     let config = dir.write(
@@ -363,7 +358,7 @@ fn a_plugin_of_a_named_kext_is_named() {
         drivers: Vec::new(),
     })
     .unwrap();
-    assert_eq!(s.kexts[0].id, "ai.aneesiqbal.ambrosia.test.b");
+    assert_eq!(s.kexts[0].id, "org.example.test.b");
 }
 
 /// The error `create` gives for a bundle whose config.plist is `config`, with
@@ -423,7 +418,7 @@ fn input_errors() {
         i.kexts.push(write_kext(
             d,
             "other/A.kext",
-            "ai.aneesiqbal.ambrosia.test.x",
+            "org.example.test.x",
             &kext_executable(),
         ));
     });
@@ -579,19 +574,19 @@ fn configuration_errors() {
             i.kexts.push(write_kext(
                 d,
                 "in/B.kext",
-                "ai.aneesiqbal.ambrosia.test.a",
+                "org.example.test.a",
                 &kext_executable(),
             ));
         },
     );
     assert!(
-        matches!(&e, Error::KextTwice(id) if id == "ai.aneesiqbal.ambrosia.test.a"),
+        matches!(&e, Error::KextTwice(id) if id == "org.example.test.a"),
         "{e:?}"
     );
     assert!(
         e.to_string().starts_with(
             "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is \
-             ai.aneesiqbal.ambrosia.test.a"
+             org.example.test.a"
         ),
         "{e}"
     );
@@ -642,10 +637,7 @@ fn kext_errors() {
     );
 
     let e = create_error("no-exe", &good, |d, _| {
-        d.write(
-            info,
-            &info_plist("ai.aneesiqbal.ambrosia.test.a", Some("Gone")),
-        );
+        d.write(info, &info_plist("org.example.test.a", Some("Gone")));
     });
     assert!(
         matches!(&e, Error::NoExecutable(p) if p == "Kexts/A.kext/Contents/MacOS/Gone"),
@@ -852,7 +844,7 @@ fn the_command_line() {
     let len = fs::metadata(&out).unwrap().len();
     let summary = format!(
         "{}: {len} bytes, 4 files, 1 kext, 0 patches, graphics driver Drivers/d.elf\n  \
-         kext ai.aneesiqbal.ambrosia.test.a at Kexts/A.kext\n",
+         kext org.example.test.a at Kexts/A.kext\n",
         out.display()
     );
     assert_eq!(String::from_utf8_lossy(&o.stdout), summary);
@@ -864,7 +856,7 @@ fn the_command_line() {
     let o = run(&[s("list"), out.as_os_str()]);
     assert!(o.status.success());
     let exe = kext_executable().len();
-    let info = info_plist("ai.aneesiqbal.ambrosia.test.a", Some("K")).len();
+    let info = info_plist("org.example.test.a", Some("K")).len();
     let config = fs::metadata(&i.config).unwrap().len();
     let w = [exe, info, config as usize, 128]
         .iter()

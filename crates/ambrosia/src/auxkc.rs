@@ -883,7 +883,7 @@ mod tests {
         // A name the kernel also defines wins over a sibling export of the same
         // name, keeping the Boot-KC KPI resolution unchanged.
         symbols.insert("_shared".to_string(), boot_lo + 0x40);
-        let export = "_ai_aneesiqbal_ambrosia_test_export";
+        let export = "_org_example_test_export";
         let mut exports = BTreeMap::new();
         exports.insert(export.to_string(), 0x8764u64);
         exports.insert("_shared".to_string(), 0x99u64);
@@ -1017,9 +1017,9 @@ mod tests {
     fn size_matches_build_with_a_zerofill_tail() {
         let exe = synth_kext(0x4000); // __DATA vmsize 0x8000, filesize 0x4000
         let info =
-            b"<plist><dict><key>CFBundleIdentifier</key><string>ai.aneesiqbal.ambrosia.test.z</string></dict></plist>";
+            b"<plist><dict><key>CFBundleIdentifier</key><string>org.example.test.z</string></dict></plist>";
         let kexts = vec![KextInput {
-            id: "ai.aneesiqbal.ambrosia.test.z",
+            id: "org.example.test.z",
             info,
             exe: &exe,
         }];
@@ -1037,7 +1037,7 @@ mod tests {
         // The reserve tracks the bss: a larger zerofill tail reserves more.
         let bigger_exe = synth_kext(0x8000);
         let bigger = vec![KextInput {
-            id: "ai.aneesiqbal.ambrosia.test.z",
+            id: "org.example.test.z",
             info,
             exe: &bigger_exe,
         }];
@@ -1078,9 +1078,9 @@ mod tests {
     /// the segment that holds it is refused, not written past that segment.
     #[test]
     fn kmod_info_past_its_segment() {
-        let id = "ai.aneesiqbal.ambrosia.test.k";
+        let id = "org.example.test.k";
         let info = b"<plist><dict><key>CFBundleIdentifier</key>\
-                     <string>ai.aneesiqbal.ambrosia.test.k</string></dict></plist>";
+                     <string>org.example.test.k</string></dict></plist>";
         // `_kmod_info`'s value, in synth_kext's one nlist, at 0x8030: in
         // __DATA, which runs from 0x4000 to 0x8000.
         let build_at = |kmod_info: u64| {
@@ -1102,7 +1102,7 @@ mod tests {
         );
         assert_eq!(
             e.to_string(),
-            "kext ai.aneesiqbal.ambrosia.test.k: its _kmod_info is not wholly inside a segment \
+            "kext org.example.test.k: its _kmod_info is not wholly inside a segment \
              Ambrosia places"
         );
     }
@@ -1111,9 +1111,9 @@ mod tests {
     /// same error, so a check that sizes the layout finds it before the boot.
     #[test]
     fn size_refuses_what_build_refuses() {
-        let id = "ai.aneesiqbal.ambrosia.test.s";
+        let id = "org.example.test.s";
         let info = b"<plist><dict><key>CFBundleIdentifier</key>\
-                     <string>ai.aneesiqbal.ambrosia.test.s</string></dict></plist>";
+                     <string>org.example.test.s</string></dict></plist>";
         let refused = |edit: fn(&mut Vec<u8>)| {
             let mut exe = synth_kext(0);
             edit(&mut exe);

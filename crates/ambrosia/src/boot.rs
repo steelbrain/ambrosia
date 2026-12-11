@@ -1341,12 +1341,12 @@ mod tests {
     fn prelink_dict_carries_personalities_and_addresses() {
         let info = br#"<?xml version="1.0"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>ai.aneesiqbal.ambrosia.test.kext</string>
+<key>CFBundleIdentifier</key><string>org.example.test.kext</string>
 <key>IOKitPersonalities</key><dict><key>t</key><dict/></dict>
 </dict></plist>"#;
         let d = prelink_dict(info, 0xfffffe000bdb0000, 0x1c000, 0xfffffe000bdb80b0).unwrap();
         assert!(d.starts_with("<dict>") && d.ends_with("</dict>"));
-        assert!(d.contains("IOKitPersonalities") && d.contains("ai.aneesiqbal.ambrosia.test.kext"));
+        assert!(d.contains("IOKitPersonalities") && d.contains("org.example.test.kext"));
         assert!(d.contains(&alloc::format!(
             "<integer>{}</integer>",
             0xfffffe000bdb0000u64 as i64
@@ -1417,21 +1417,21 @@ mod tests {
     /// Some of the lines the docs quote, as the firmware prints them.
     #[test]
     fn error_messages() {
-        let placing = |e| Error::Kext("ai.aneesiqbal.ambrosia.test.kext".into(), e).to_string();
+        let placing = |e| Error::Kext("org.example.test.kext".into(), e).to_string();
         assert_eq!(
             placing(KextError::Exe(kext::Error::NoKmodInfo)),
-            "kext ai.aneesiqbal.ambrosia.test.kext: the executable has no _kmod_info symbol"
+            "kext org.example.test.kext: the executable has no _kmod_info symbol"
         );
         assert_eq!(
             placing(KextError::Exe(kext::Error::Unsupported(
                 "a bind with an addend"
             ))),
-            "kext ai.aneesiqbal.ambrosia.test.kext: the executable's chained fixups have a \
+            "kext org.example.test.kext: the executable's chained fixups have a \
              bind with an addend, which Ambrosia doesn't read"
         );
         assert_eq!(
             placing(KextError::NoSymbol("_IOLog".into())),
-            "kext ai.aneesiqbal.ambrosia.test.kext: it imports _IOLog, which neither the \
+            "kext org.example.test.kext: it imports _IOLog, which neither the \
              kernel collection nor the other kexts define"
         );
         assert_eq!(
