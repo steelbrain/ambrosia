@@ -53,6 +53,13 @@ release's image is published with the release.
 - A kext executable built for another architecture than arm64e stops the
   boot with `kext <id>: the executable is built for <arch>, not arm64e`
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A layout that doesn't fit stops the boot with a line that says what
+  runs into what, with its addresses, as
+  `the layout doesn't fit: the kernel collection ends at <address>, past <address>, ...`;
+  RAM that can't hold a part of the layout, and an Auxiliary KC prelink
+  info with no room for the kexts' entries, each have a line of their own.
+  One line covered all of these
+  ([docs/how-to/troubleshoot-a-boot.md](docs/how-to/troubleshoot-a-boot.md#when-the-boot-stops)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

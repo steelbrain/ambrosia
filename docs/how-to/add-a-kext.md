@@ -250,7 +250,7 @@ System Integrity Protection status: enabled.
   space below the kernel collection, in the first 32 MiB of RAM
   ([the memory layout](../boot-process.md#the-memory-layout)). Kexts too
   large to fit there stop the boot with
-  `boot failed: the layout doesn't fit in RAM, or the kexts and trust caches don't fit below the kernel collection`.
+  `boot failed: the layout doesn't fit: the trust caches and the Auxiliary KC take <n> bytes, and the kernel collection must start above them in the same 32 MiB block`.
 
 ## When the boot stops
 

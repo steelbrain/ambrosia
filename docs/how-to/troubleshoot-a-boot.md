@@ -165,8 +165,20 @@ read but couldn't be laid out:
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:
   `/arm-io` already has a node by the name `DisplayNode` gives display
   `<i>`, counting from 0.
-- `the layout doesn't fit in RAM, or the kexts and trust caches don't fit below the kernel collection`:
-  give the guest more memory, or place fewer kexts.
+- `the layout doesn't fit: ...`: the rest of the line says what runs into
+  what. `the trust caches and the Auxiliary KC take <n> bytes, and the
+  kernel collection must start above them in the same 32 MiB block` means
+  the kexts are too large; place fewer. A line that the kernel's static
+  memory or the kernel collection ends past an address means the guest's
+  RAM is too small; give it more.
+- `RAM the boot may write doesn't hold <what> where the layout puts it`:
+  the layout puts `<what>`, such as the device tree or the ramdisk, where
+  RAM ends or where the firmware keeps the bundle and its heap. Give the
+  guest more memory.
+- `the Auxiliary KC's prelink info has no room for the kexts' entries`:
+  the room Ambrosia reserved in the Auxiliary KC for the kexts' prelink
+  entries, from their Info.plists' sizes, is too small for them. The
+  reserve is meant to always fit, so this line points at Ambrosia.
 - `the device tree template names no NVRAM region, or the aux disk's NVRAM region holds no valid bank`:
   the aux disk's NVRAM region has no valid bank.
 

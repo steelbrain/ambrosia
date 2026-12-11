@@ -99,8 +99,13 @@ pub enum Error {
     /// The guest's NVRAM region holds no valid bank, or the device tree
     /// template names no NVRAM region.
     NoNvram,
-    /// The layout doesn't fit in RAM, or below the firmware's heap.
-    NoRoom,
+    /// The layout doesn't fit; the string says what runs into what.
+    NoRoom(String),
+    /// RAM the boot may write doesn't hold this, where the layout puts it.
+    NoMemory(&'static str),
+    /// The Auxiliary KC's prelink info, as [`crate::auxkc`] sized it, has no
+    /// room for the placed kexts' entries.
+    NoPrelinkRoom,
     /// A patch names an entry the kernel collection doesn't have.
     NoEntry(String),
     /// A segment the PAC nop pass or a patch reads is not all within the
@@ -151,10 +156,14 @@ impl fmt::Display for Error {
                 "the device tree template names no NVRAM region, or the aux disk's NVRAM \
                  region holds no valid bank",
             ),
-            Error::NoRoom => f.write_str(
-                "the layout doesn't fit in RAM, or the kexts and trust caches don't fit below \
-                 the kernel collection",
+            Error::NoRoom(what) => write!(f, "the layout doesn't fit: {what}"),
+            Error::NoMemory(what) => write!(
+                f,
+                "RAM the boot may write doesn't hold {what} where the layout puts it"
             ),
+            Error::NoPrelinkRoom => {
+                f.write_str("the Auxiliary KC's prelink info has no room for the kexts' entries")
+            }
             Error::NoEntry(id) => write!(
                 f,
                 "Kernel.Patch names {id}, which is not an entry of the kernel collection"
@@ -294,9 +303,10 @@ fn unpack(name: &'static str, file: &[u8]) -> Result<Vec<u8>, Error> {
         .map_err(|e| Error::Image(name, e))
 }
 
-fn write(mem: &mut impl Memory, pa: u64, data: &[u8]) -> Result<(), Error> {
+/// Writes `data`, which errors name `what`, to RAM at `pa`.
+fn write(mem: &mut impl Memory, pa: u64, data: &[u8], what: &'static str) -> Result<(), Error> {
     mem.bytes(pa, data.len())
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory(what))?
         .copy_from_slice(data);
     Ok(())
 }
@@ -513,7 +523,10 @@ pub fn prepare(
         .checked_add(aux_reserve)
         .ok_or(Error::Overflow("reserve below the collection"))?;
     if below >= BLOCK {
-        return Err(Error::NoRoom);
+        return Err(Error::NoRoom(alloc::format!(
+            "the trust caches and the Auxiliary KC take {below:#x} bytes, and the kernel \
+             collection must start above them in the same 32 MiB block"
+        )));
     }
     let kc_at = phys_base + below + random(32) % ((BLOCK - below) / PAGE) * PAGE;
     let tc_at = kc_at - tc_room;
@@ -524,12 +537,17 @@ pub fn prepare(
     // The kernel's static memory must end below `limit` (checked in full
     // below); the collection is unpacked first, so check it now.
     if sepfw_at > limit {
-        return Err(Error::NoRoom);
+        return Err(Error::NoRoom(alloc::format!(
+            "the kernel collection ends at {sepfw_at:#x}, past {limit:#x}, where the kernel's \
+             static memory must end"
+        )));
     }
     let dt_at = sepfw_at + PAGE;
 
     // The kernel collection, unpacked where it runs.
-    let kc = mem.bytes(kc_at, kc_size as usize).ok_or(Error::NoRoom)?;
+    let kc = mem
+        .bytes(kc_at, kc_size as usize)
+        .ok_or(Error::NoMemory("the kernel collection"))?;
     kernel
         .unpack_into(kc)
         .map_err(|e| Error::Image("kernelcache", e))?;
@@ -603,7 +621,11 @@ pub fn prepare(
     let args_at = dt_at + dt_len;
     let top = args_at + PAGE;
     if top > limit || top > vram_at {
-        return Err(Error::NoRoom);
+        return Err(Error::NoRoom(alloc::format!(
+            "the kernel's static memory, through the boot arguments, ends at {top:#x}, past \
+             {:#x}",
+            limit.min(vram_at)
+        )));
     }
 
     // The PAC spins are in the collection's executable segments.
@@ -731,7 +753,7 @@ pub fn prepare(
         if aux.len() as u64 > aux_reserve {
             return Err(Error::Overflow("AuxKC larger than its reserve"));
         }
-        write(mem, aux_at, aux)?;
+        write(mem, aux_at, aux, "the Auxiliary KC")?;
     }
 
     let entry = h.entry.ok_or(Error::Kernel(macho::Error::NoEntry))?;
@@ -774,7 +796,7 @@ pub fn prepare(
     let mut man_at = manifests_at;
     let mut man_ranges = [(0, 0); 3];
     for (i, man) in manifests.iter().enumerate() {
-        write(mem, man_at, man)?;
+        write(mem, man_at, man, "the manifests")?;
         man_ranges[i] = (man_at, man.len() as u64);
         man_at = (man_at + man.len() as u64).next_multiple_of(64);
     }
@@ -805,7 +827,9 @@ pub fn prepare(
     tree::populate(&mut dt, m, &objects, &at, &placed, &vtables, seed, false)
         .map_err(Error::Populate)?;
     let dt_bytes = dt.serialize();
-    let dt_mem = mem.bytes(dt_at, dt_len as usize).ok_or(Error::NoRoom)?;
+    let dt_mem = mem
+        .bytes(dt_at, dt_len as usize)
+        .ok_or(Error::NoMemory("the device tree"))?;
     dt_mem.fill(0);
     dt_mem
         .get_mut(..dt_bytes.len())
@@ -814,17 +838,17 @@ pub fn prepare(
 
     let tc_mem = mem
         .bytes(tc_at, at.trust_cache.1 as usize)
-        .ok_or(Error::NoRoom)?;
+        .ok_or(Error::NoMemory("the trust caches"))?;
     tc_mem.fill(0);
     tc_mem[..tc.len()].copy_from_slice(&tc);
     mem.bytes(sepfw_at, PAGE as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the SEPFW page"))?
         .fill(0);
     mem.bytes(vram_at, fb_len as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the framebuffer carveout"))?
         .fill(0);
     mem.bytes(pram_at, tree::PRAM_SIZE as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the panic log"))?
         .fill(0);
 
     let args = BootArgs {
@@ -840,7 +864,9 @@ pub fn prepare(
         // tree.rs), which the kernel checks it against.
         mem_size_actual: m.ram_size,
     };
-    let args_mem = mem.bytes(args_at, PAGE as usize).ok_or(Error::NoRoom)?;
+    let args_mem = mem
+        .bytes(args_at, PAGE as usize)
+        .ok_or(Error::NoMemory("the boot arguments"))?;
     args_mem.fill(0);
     args.write(
         &config.command_line,
@@ -976,11 +1002,16 @@ pub fn prepare_restore(
     let random = |at: usize| u64::from_le_bytes(seed[at..at + 8].try_into().unwrap());
     let tc_room = page_up(tc.len() as u64).ok_or(Error::Overflow("trust cache"))?;
     if tc_room >= BLOCK {
-        return Err(Error::NoRoom);
+        return Err(Error::NoRoom(alloc::format!(
+            "the trust cache takes {tc_room:#x} bytes, and the kernel collection must start \
+             above it in the same 32 MiB block"
+        )));
     }
     let kc_at = phys_base + tc_room + random(32) % ((BLOCK - tc_room) / PAGE) * PAGE;
     let tc_at = kc_at - tc_room;
-    let kc = mem.bytes(kc_at, kc_size as usize).ok_or(Error::NoRoom)?;
+    let kc = mem
+        .bytes(kc_at, kc_size as usize)
+        .ok_or(Error::NoMemory("the kernel collection"))?;
     input
         .kernelcache
         .unpack_into(kc)
@@ -1069,14 +1100,17 @@ pub fn prepare_restore(
         .checked_add(rd_room)
         .ok_or(Error::Overflow("ramdisk end"))?;
     if top > limit || top > vram_at {
-        return Err(Error::NoRoom);
+        return Err(Error::NoRoom(alloc::format!(
+            "the kernel's static memory, through the ramdisk, ends at {top:#x}, past {:#x}",
+            limit.min(vram_at)
+        )));
     }
 
     // The manifests, 64-byte aligned in their carveout.
     let mut man_at = manifests_at;
     let mut man_ranges = [(0, 0); 3];
     for (i, man) in manifests.iter().enumerate() {
-        write(mem, man_at, man)?;
+        write(mem, man_at, man, "the manifests")?;
         man_ranges[i] = (man_at, man.len() as u64);
         man_at = (man_at + man.len() as u64).next_multiple_of(64);
     }
@@ -1103,28 +1137,34 @@ pub fn prepare_restore(
     };
     tree::populate(&mut dt, m, &objects, &at, &[], &[], seed, true).map_err(Error::Populate)?;
     let dt_bytes = dt.serialize();
-    let dt_mem = mem.bytes(dt_at, dt_len as usize).ok_or(Error::NoRoom)?;
+    let dt_mem = mem
+        .bytes(dt_at, dt_len as usize)
+        .ok_or(Error::NoMemory("the device tree"))?;
     dt_mem.fill(0);
     dt_mem
         .get_mut(..dt_bytes.len())
         .ok_or(Error::Overflow("device tree larger than measured"))?
         .copy_from_slice(&dt_bytes);
 
-    let tc_mem = mem.bytes(tc_at, tc_room as usize).ok_or(Error::NoRoom)?;
+    let tc_mem = mem
+        .bytes(tc_at, tc_room as usize)
+        .ok_or(Error::NoMemory("the trust cache"))?;
     tc_mem.fill(0);
     tc_mem[..tc.len()].copy_from_slice(&tc);
     mem.bytes(sepfw_at, PAGE as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the SEPFW page"))?
         .fill(0);
     mem.bytes(vram_at, fb_len as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the framebuffer carveout"))?
         .fill(0);
     mem.bytes(pram_at, tree::PRAM_SIZE as usize)
-        .ok_or(Error::NoRoom)?
+        .ok_or(Error::NoMemory("the panic log"))?
         .fill(0);
 
     // The ramdisk, unpacked where the kernel mounts it from.
-    let rd_mem = mem.bytes(rd_at, rd_size as usize).ok_or(Error::NoRoom)?;
+    let rd_mem = mem
+        .bytes(rd_at, rd_size as usize)
+        .ok_or(Error::NoMemory("the ramdisk"))?;
     input
         .ramdisk
         .unpack_into(rd_mem)
@@ -1144,7 +1184,9 @@ pub fn prepare_restore(
         device_tree_length: dt_len as u32,
         mem_size_actual: m.ram_size,
     };
-    let args_mem = mem.bytes(args_at, PAGE as usize).ok_or(Error::NoRoom)?;
+    let args_mem = mem
+        .bytes(args_at, PAGE as usize)
+        .ok_or(Error::NoMemory("the boot arguments"))?;
     args_mem.fill(0);
     args.write(
         input.boot_args,
@@ -1292,7 +1334,7 @@ pub(crate) fn insert_prelink(
     // The text grows by `add` and keeps its NUL, which the shift moves past
     // the old one: the slack after it needn't be zero.
     if used + add >= seg.len() {
-        return Err(Error::NoRoom);
+        return Err(Error::NoPrelinkRoom);
     }
     seg.copy_within(at..used, at + add);
     seg[used + add] = 0;
@@ -1424,7 +1466,7 @@ mod tests {
         seg[..plist.len()].copy_from_slice(plist);
         assert_eq!(
             insert_prelink(&mut seg, (0, len as u64 - 1), &[add.into()]),
-            Err(Error::NoRoom)
+            Err(Error::NoPrelinkRoom)
         );
     }
 
@@ -1469,6 +1511,19 @@ mod tests {
         assert_eq!(
             Error::Populate(tree::Error::DisplayNodeTaken(1)).to_string(),
             "/arm-io already has a node with display 1's name in Graphics.DisplayNode"
+        );
+        assert_eq!(
+            Error::NoRoom("the kernel collection ends at 0x121000000, past 0x120000000".into())
+                .to_string(),
+            "the layout doesn't fit: the kernel collection ends at 0x121000000, past 0x120000000"
+        );
+        assert_eq!(
+            Error::NoMemory("the ramdisk").to_string(),
+            "RAM the boot may write doesn't hold the ramdisk where the layout puts it"
+        );
+        assert_eq!(
+            Error::NoPrelinkRoom.to_string(),
+            "the Auxiliary KC's prelink info has no room for the kexts' entries"
         );
     }
 

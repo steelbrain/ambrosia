@@ -843,7 +843,7 @@ pub fn build_with_exports(
     );
     let mut plist = vec![0u8; pi_size as usize];
     if xml.len() > plist.len() {
-        return Err(Error::NoPrelinkArray);
+        return Err(Error::NoPrelinkRoom);
     }
     plist[..xml.len()].copy_from_slice(xml.as_bytes());
     insert_prelink(&mut plist, (0, pi_size), &dicts)?;
