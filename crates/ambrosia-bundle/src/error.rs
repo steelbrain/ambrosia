@@ -290,6 +290,13 @@ impl fmt::Display for Error {
                          LC_SEGMENT_64 for its sections"
                             .into()
                     }
+                    kext::Error::CommandsSize {
+                        sizeofcmds,
+                        commands,
+                    } => format!(
+                        "its header's sizeofcmds is {sizeofcmds} bytes, but its load commands \
+                         take {commands}; the firmware and the kernel read the header by it"
+                    ),
                     kext::Error::HeaderOutside => {
                         "its header and load commands are not in a segment at file offset 0, \
                          where the static linker puts them, at the start of __TEXT"

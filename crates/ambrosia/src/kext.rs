@@ -31,6 +31,15 @@ pub enum Error {
     /// `LC_SEGMENT_64` too short for its sections, or a command whose
     /// offsets placing the kext rewrites too short for them.
     ShortCommand,
+    /// The header's `sizeofcmds` is not what the load commands take: the
+    /// header's value, and the commands' total size. The kernel and the
+    /// handover read the placed header by it.
+    CommandsSize {
+        /// The header's `sizeofcmds`.
+        sizeofcmds: u64,
+        /// What the load commands take.
+        commands: u64,
+    },
     /// The Mach-O header and load commands don't lie in the file bytes of a
     /// segment at file offset 0, from which placing the kext copies them.
     HeaderOutside,
@@ -95,6 +104,14 @@ impl fmt::Display for Error {
             Error::ShortCommand => {
                 f.write_str("a load command in the executable is too short for what it holds")
             }
+            Error::CommandsSize {
+                sizeofcmds,
+                commands,
+            } => write!(
+                f,
+                "the executable's header gives its load commands {sizeofcmds} bytes, but they \
+                 take {commands}"
+            ),
             Error::HeaderOutside => f.write_str(
                 "the executable's header and load commands are not in a segment at file offset 0",
             ),
@@ -323,6 +340,7 @@ impl<'a> Kext<'a> {
             return Err(Error::NotKext);
         }
         let ncmds = u32_at(d, 16)? as usize;
+        let sizeofcmds = u64::from(u32_at(d, 20)?);
         let mut segments = Vec::new();
         let mut chained = None;
         let mut symtab = None;
@@ -414,6 +432,15 @@ impl<'a> Kext<'a> {
                 _ => {}
             }
             at += size;
+        }
+        // The placed header keeps sizeofcmds, which the kernel and the
+        // handover read it by, so it must be what the commands take.
+        let commands = at as u64 - 32;
+        if commands != sizeofcmds {
+            return Err(Error::CommandsSize {
+                sizeofcmds,
+                commands,
+            });
         }
         // Placing the kext copies the segment at file offset 0, and rewrites
         // the header and load commands in that copy.
@@ -751,6 +778,37 @@ pub(crate) mod tests {
         ]);
         let k = Kext::parse(&d).unwrap();
         assert_eq!(k.data_in_code, [(0x100, 0x108), (0x400, 4)]);
+    }
+
+    /// A header whose sizeofcmds isn't what the load commands take, smaller,
+    /// larger, or past the end of the file, is refused with both sizes.
+    #[test]
+    fn sizeofcmds_must_be_what_the_commands_take() {
+        let good = kext();
+        assert!(Kext::parse(&good).is_ok());
+        let with = |n: u32| {
+            let mut d = good.clone();
+            d[20..24].copy_from_slice(&n.to_le_bytes());
+            Kext::parse(&d).err()
+        };
+        let past = good.len() as u32;
+        for (n, want) in [(180, 180), (200, 200), (past, past)] {
+            assert_eq!(
+                with(n),
+                Some(Error::CommandsSize {
+                    sizeofcmds: u64::from(want),
+                    commands: 184
+                })
+            );
+        }
+        assert_eq!(
+            Error::CommandsSize {
+                sizeofcmds: 180,
+                commands: 184
+            }
+            .to_string(),
+            "the executable's header gives its load commands 180 bytes, but they take 184"
+        );
     }
 
     /// A data-in-code range past the end of the executable is refused,

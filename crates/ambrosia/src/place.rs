@@ -338,8 +338,8 @@ mod tests {
     /// is left as it is.
     #[test]
     fn relink_adrp_skips_data_in_code() {
-        use crate::kext::tests::{LINKEDIT, kext};
-        let mut exe = kext();
+        // The test kext with LC_DATA_IN_CODE marking 4 bytes at 0x1900 as data.
+        let mut exe = kext::tests::with_data_in_code(&[(0x1900, 4)]);
         let put32 =
             |d: &mut [u8], at: usize, v: u32| d[at..at + 4].copy_from_slice(&v.to_le_bytes());
         // __TEXT, whose command is at 32, made executable.
@@ -349,16 +349,6 @@ mod tests {
         let adrp = 0x9000_0000u32 | 1 << 29;
         put32(&mut exe, 0x1800, adrp);
         put32(&mut exe, 0x1900, adrp);
-        // A fifth load command, LC_DATA_IN_CODE, after the four at 216, with
-        // one entry: 4 bytes of data at 0x1900.
-        put32(&mut exe, 16, 5);
-        put32(&mut exe, 216, 0x29);
-        put32(&mut exe, 220, 16);
-        put32(&mut exe, 224, (LINKEDIT + 0x90) as u32);
-        put32(&mut exe, 228, 8);
-        exe.extend(0x1900u32.to_le_bytes());
-        exe.extend(4u16.to_le_bytes());
-        exe.extend(1u16.to_le_bytes());
         let k = kext::Kext::parse(&exe).unwrap();
         assert_eq!(k.data_in_code, [(0x1900, 4)]);
 

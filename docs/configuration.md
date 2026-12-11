@@ -177,6 +177,7 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
   - `the executable is not a kext, an MH_KEXT_BUNDLE`
   - `a load command, table or name in the executable runs past its end`
   - `a load command in the executable is too short for what it holds`
+  - `the executable's header gives its load commands <n> bytes, but they take <m>`
   - `the executable's header and load commands are not in a segment at file offset 0`
   - `a segment's contents run past the end of the executable or are larger than the segment, or the segment ends past the top of the address space`
   - `segment <name> is at file offset <offset> but address <address>; Ambrosia places only segments whose file offset is their address`

@@ -55,6 +55,13 @@ release's image is published with the release.
   `kext <id>: the executable's data-in-code range at <offset>, <n> bytes long, runs past its end`,
   and `ambrosia-bundle` refuses it
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
+- A kext whose header's `sizeofcmds` isn't what its load commands take
+  stops the boot with
+  `kext <id>: the executable's header gives its load commands <n> bytes, but they take <m>`,
+  and `ambrosia-bundle` refuses it. One whose commands took more stopped
+  later, with a line about the kernel collection, and one that gave more
+  was placed as it was
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 - A kext executable built for another architecture than arm64e stops the
   boot with `kext <id>: the executable is built for <arch>, not arm64e`
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
