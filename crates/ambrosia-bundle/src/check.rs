@@ -83,21 +83,17 @@ pub fn check(archive: &[u8]) -> Result<Summary, Error> {
     }
 
     for k in &config.kexts {
-        if let Some(exe) = k.executable {
-            check_executable(&executable_path(k), exe)?;
-        }
+        check_executable(&executable_path(k), k.executable)?;
     }
-    // The firmware lays out every kext with an executable in the Auxiliary
-    // KC, and sizes that layout before it reads the guest's kernel.
+    // The firmware lays out every kext in the Auxiliary KC, and sizes that
+    // layout before it reads the guest's kernel.
     let aux: Vec<auxkc::KextInput<'_>> = config
         .kexts
         .iter()
-        .filter_map(|k| {
-            Some(auxkc::KextInput {
-                id: &k.id,
-                info: k.info,
-                exe: k.executable?,
-            })
+        .map(|k| auxkc::KextInput {
+            id: &k.id,
+            info: k.info,
+            exe: k.executable,
         })
         .collect();
     if !aux.is_empty() {
@@ -173,6 +169,7 @@ fn config_error(e: config::Error) -> Error {
         config::Error::Early(i) => Error::Early(format!("Kernel.Add[{i}]")),
         config::Error::NoKext(path) => Error::NoKext(path),
         config::Error::NoExecutable(path) => Error::NoExecutable(path),
+        config::Error::NoCode(path) => Error::NoCode(path),
         config::Error::NoDriver(path) => Error::NoDriver(path),
     }
 }

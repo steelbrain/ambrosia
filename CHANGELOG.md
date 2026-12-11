@@ -69,6 +69,12 @@ release's image is published with the release.
   `the boot manifest doesn't parse: ...` or
   `the LocalPolicy's manifest doesn't parse: ...`, where one line named
   both.
+- A kext under `Kernel` > `Add` whose Info.plist names no
+  `CFBundleExecutable` stops the boot with
+  `<path>/Contents/Info.plist names no CFBundleExecutable; Ambrosia places only kexts with an executable`,
+  and `ambrosia-bundle` refuses it, where such a kext was read and then
+  dropped with nothing said
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.3 - Restore boot and multiple displays
 

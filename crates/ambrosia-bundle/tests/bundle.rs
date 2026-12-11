@@ -211,7 +211,7 @@ fn the_firmware_reads_what_create_writes() {
     assert_eq!(c.kexts.len(), 1);
     assert_eq!(c.kexts[0].path, "Kexts/A.kext");
     assert_eq!(c.kexts[0].id, "org.example.test.a");
-    let exe = c.kexts[0].executable.unwrap();
+    let exe = c.kexts[0].executable;
     assert_eq!(exe, kext_executable());
     kext::Kext::parse(exe).unwrap();
     let d = c.driver.unwrap();
@@ -634,6 +634,19 @@ fn kext_errors() {
     assert_eq!(
         e.to_string(),
         "Kexts/A.kext/Contents/Info.plist: CFBundleIdentifier is missing or not a string"
+    );
+
+    let e = create_error("no-code", &good, |d, _| {
+        d.write(info, &info_plist("org.example.test.a", None));
+    });
+    assert!(
+        matches!(&e, Error::NoCode(p) if p == "Kexts/A.kext"),
+        "{e:?}"
+    );
+    assert!(
+        e.to_string()
+            .starts_with("Kexts/A.kext/Contents/Info.plist: no CFBundleExecutable;"),
+        "{e}"
     );
 
     let e = create_error("no-exe", &good, |d, _| {

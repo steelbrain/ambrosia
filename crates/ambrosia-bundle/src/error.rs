@@ -71,6 +71,8 @@ pub enum Error {
     /// A kext whose Info.plist names an executable the bundle doesn't hold:
     /// the executable's path in the bundle.
     NoExecutable(String),
+    /// A kext whose Info.plist names no executable: its `BundlePath`.
+    NoCode(String),
     /// The graphics driver module the configuration names is not in the
     /// bundle: its path.
     NoDriver(String),
@@ -241,6 +243,11 @@ impl fmt::Display for Error {
                      no {path}; put the kext's executable there, or fix CFBundleExecutable"
                 )
             }
+            Error::NoCode(path) => write!(
+                f,
+                "{path}/Contents/Info.plist: no CFBundleExecutable; the firmware places only \
+                 kexts with an executable, and doesn't carry a kext of personalities alone"
+            ),
             Error::NoDriver(path) => write!(
                 f,
                 "config.plist: Graphics.Driver is {path}, but the bundle has no such file; give \

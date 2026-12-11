@@ -120,8 +120,8 @@ An array of kexts to add, each a dictionary:
 - `BundlePath`, a string, required: the kext bundle's directory in the
   archive, such as `Kexts/Hello.kext`. A trailing `/` is ignored. The
   bundle must hold `Contents/Info.plist` there, an XML property list with a
-  `CFBundleIdentifier`. If the Info.plist names a `CFBundleExecutable`, the
-  bundle must hold `Contents/MacOS/<name>` too.
+  `CFBundleIdentifier` and a `CFBundleExecutable`, and
+  `Contents/MacOS/<name>`, the executable that names.
 - `Enabled`, a boolean, default true. An entry set to false is skipped.
 
 Each enabled entry's kext must have a `CFBundleIdentifier` of its own,
@@ -415,4 +415,7 @@ the same problems on the host, with the firmware's own parsers.
   the kext's `BundlePath` is not a kext in the bundle.
 - `bad configuration: the bundle has no <path>, which a kext's CFBundleExecutable names`:
   a kext's executable is not at `Contents/MacOS/<name>` in its bundle.
+- `bad configuration: <path>/Contents/Info.plist names no CFBundleExecutable; Ambrosia places only kexts with an executable`:
+  the kext has no code. Ambrosia doesn't carry a kext of personalities
+  alone.
 - `bad configuration: config.plist: Graphics.Driver names <path>, but the bundle has no such file`.

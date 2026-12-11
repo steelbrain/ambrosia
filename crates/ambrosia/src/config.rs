@@ -49,8 +49,8 @@
 //!
 //! A kext's `BundlePath` is its bundle's directory in the configuration
 //! bundle. Its Info.plist is at `Contents/Info.plist` there, and its
-//! executable, if it has one, is the `CFBundleExecutable` the Info.plist
-//! names, under `Contents/MacOS/`. A patch's `Identifier` names the kernel
+//! executable, which it must have, is the `CFBundleExecutable` the
+//! Info.plist names, under `Contents/MacOS/`. A patch's `Identifier` names the kernel
 //! collection entry it applies to, by the entry's bundle identifier
 //! (`com.apple.kernel` for the kernel itself).
 //!
@@ -89,8 +89,8 @@ pub struct Kext<'a> {
     pub id: String,
     /// Its Info.plist, as the bundle holds it.
     pub info: &'a [u8],
-    /// Its executable, if its Info.plist names one.
-    pub executable: Option<&'a [u8]>,
+    /// Its executable, which its Info.plist names.
+    pub executable: &'a [u8],
 }
 
 /// A patch to apply to one kernel collection entry.
@@ -191,6 +191,10 @@ pub enum Error {
     /// A kext's executable, which its Info.plist names, is not in the bundle:
     /// the executable's path.
     NoExecutable(String),
+    /// A kext's Info.plist names no executable: the kext's `BundlePath`.
+    /// Ambrosia places a kext's code; a kext of personalities alone would
+    /// otherwise be dropped with nothing said.
+    NoCode(String),
     /// The graphics driver module `Graphics` > `Driver` names is not in the
     /// bundle: its path.
     NoDriver(String),
@@ -230,6 +234,11 @@ impl fmt::Display for Error {
             Error::NoExecutable(path) => write!(
                 f,
                 "the bundle has no {path}, which a kext's CFBundleExecutable names"
+            ),
+            Error::NoCode(path) => write!(
+                f,
+                "{path}/Contents/Info.plist names no CFBundleExecutable; Ambrosia places only \
+                 kexts with an executable"
             ),
             Error::NoDriver(path) => write!(
                 f,
@@ -452,13 +461,10 @@ fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
         path: String::new(),
     };
     let id = required(&plist, &at, "CFBundleIdentifier", Value::as_str)?.to_string();
-    let executable = match optional(&plist, &at, "CFBundleExecutable", Value::as_str)? {
-        None => None,
-        Some(name) => {
-            let exe = format!("{path}/Contents/MacOS/{name}");
-            Some(bundle.file(&exe).ok_or(Error::NoExecutable(exe))?)
-        }
-    };
+    let name = optional(&plist, &at, "CFBundleExecutable", Value::as_str)?
+        .ok_or_else(|| Error::NoCode(path.to_string()))?;
+    let exe = format!("{path}/Contents/MacOS/{name}");
+    let executable = bundle.file(&exe).ok_or(Error::NoExecutable(exe))?;
     Ok(Kext {
         path: path.to_string(),
         id,
@@ -589,6 +595,28 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_kext_with_no_executable() {
+        let a = config(
+            r#"<dict><key>Kernel</key><dict><key>Add</key><array>
+              <dict><key>BundlePath</key><string>Kexts/P.kext</string></dict>
+            </array></dict></dict>"#,
+            &[(
+                "Kexts/P.kext/Contents/Info.plist",
+                0o100644,
+                br#"<dict><key>CFBundleIdentifier</key><string>org.example.P</string></dict>"#,
+            )],
+        );
+        let b = Bundle::parse(&a).unwrap();
+        let e = Config::read(&b).unwrap_err();
+        assert_eq!(e, Error::NoCode("Kexts/P.kext".into()));
+        assert_eq!(
+            e.to_string(),
+            "Kexts/P.kext/Contents/Info.plist names no CFBundleExecutable; Ambrosia places \
+             only kexts with an executable"
+        );
+    }
+
+    #[test]
     fn reads_kexts_and_patches() {
         let a = config(
             r#"<dict><key>BootArgs</key><string>serial=3 -v</string><key>Kernel</key><dict>
@@ -612,7 +640,7 @@ mod tests {
         assert_eq!(c.kexts.len(), 1);
         assert_eq!(c.kexts[0].path, "Kexts/T.kext");
         assert_eq!(c.kexts[0].id, "org.example.T");
-        assert_eq!(c.kexts[0].executable, Some(&b"MACHO"[..]));
+        assert_eq!(c.kexts[0].executable, b"MACHO");
         assert_eq!(
             c.patches,
             [Patch {

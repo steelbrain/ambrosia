@@ -99,8 +99,8 @@ ones. Ambrosia needs two of its keys:
   Ambrosia's log show.
 - `CFBundleExecutable`: the executable's name in `Contents/MacOS/`.
   Ambrosia places only kexts that have an executable. A kext whose
-  Info.plist has no `CFBundleExecutable` is read but not placed, so the
-  kernel doesn't see it.
+  Info.plist has no `CFBundleExecutable` stops the boot with
+  `bad configuration: <path>/Contents/Info.plist names no CFBundleExecutable; Ambrosia places only kexts with an executable`.
 
 The kernel reads the rest, as it does for any kext:
 

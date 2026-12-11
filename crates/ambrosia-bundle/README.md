@@ -71,8 +71,8 @@ as two kexts of the same name, are refused too.
   every key it knows has the right type, and each patch's `Find` is not
   empty and is as long as its `Replace`.
 - Each enabled entry of `Kernel` > `Add` has `Contents/Info.plist` under
-  its `BundlePath`, with a `CFBundleIdentifier`, and the executable its
-  `CFBundleExecutable` names under `Contents/MacOS/`.
+  its `BundlePath`, with a `CFBundleIdentifier` and a `CFBundleExecutable`,
+  and the executable that names under `Contents/MacOS/`.
 - That executable is a thin arm64e Mach-O, and `ambrosia::kext` reads it:
   an `MH_KEXT_BUNDLE` with chained fixups and a `_kmod_info` symbol, whose
   header and load commands lie in its segment at file offset 0.

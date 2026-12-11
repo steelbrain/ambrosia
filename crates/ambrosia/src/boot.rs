@@ -485,7 +485,6 @@ pub fn prepare(
     let sizing_kexts: Vec<PlacedKext<'_>> = config
         .kexts
         .iter()
-        .filter(|k| k.executable.is_some())
         .map(|k| PlacedKext {
             id: &k.id,
             base: 0,
@@ -503,19 +502,17 @@ pub fn prepare(
     // the trust caches, and the slide (below) matches it there.
     let random = |at: usize| u64::from_le_bytes(seed[at..at + 8].try_into().unwrap());
     let phys_base = m.ram_base;
-    // Every configured kext with an executable rides in one Auxiliary KC,
+    // Every configured kext rides in one Auxiliary KC,
     // placed below the Boot KC so its lowest segment lies below the Boot KC's
     // (the two guard panics in arm_vm_init). Reserve page-aligned room for the
     // whole collection in the block below it, under the trust caches.
     let aux_kexts: Vec<crate::auxkc::KextInput<'_>> = config
         .kexts
         .iter()
-        .filter_map(|k| {
-            k.executable.map(|e| crate::auxkc::KextInput {
-                id: k.id.as_str(),
-                info: k.info,
-                exe: e,
-            })
+        .map(|k| crate::auxkc::KextInput {
+            id: k.id.as_str(),
+            info: k.info,
+            exe: k.executable,
         })
         .collect();
     let aux_reserve = if aux_kexts.is_empty() {

@@ -316,3 +316,7 @@ Ambrosia never writes `TTBR1_EL1`, which QEMU resets to zero.
   segments moved, and every reference into them, pointers and code alike,
   re-encoded. Ambrosia doesn't do it
   ([the Boot KC's layout](lessons-learned.md#kernel-collections-and-kexts)).
+- **Kexts without code.** A kext whose Info.plist names no executable,
+  one of personalities alone, has nothing to place in the Auxiliary KC.
+  Carrying its personalities to the kernel some other way is not done, so
+  the configuration refuses such a kext rather than drop it.
