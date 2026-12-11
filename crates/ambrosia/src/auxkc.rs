@@ -137,8 +137,8 @@ fn mapped<'k>(k: &'k kext::Kext<'_>) -> impl Iterator<Item = &'k kext::Segment> 
         .filter(|s| s.filesize > 0 && s.name != "__LINKEDIT")
 }
 
-/// Parses the kext `ki` and checks what laying it out needs of it, as
-/// [`size`] and [`build`] both do: its mapped segments start with the one at
+/// Parses the kext `ki` and checks what laying it out needs of it, for
+/// [`layout`]: its mapped segments start with the one at
 /// file offset 0, which holds its mach header, each is one the collection
 /// holds, and the `kmod_info` fields placing it writes lie in one of them.
 fn parse<'a>(ki: &KextInput<'a>) -> Result<kext::Kext<'a>, Error> {
@@ -166,41 +166,6 @@ fn parse<'a>(ki: &KextInput<'a>) -> Result<kext::Kext<'a>, Error> {
     Ok(k)
 }
 
-/// The bytes `build` lays the kexts' mapped segments across, coalesced by name
-/// in [`COLL_ORDER`], including the one leading page of `__TEXT` for the
-/// collection header. The addresses don't change it. It mirrors `build`'s
-/// layout, reserving each segment's full `vmsize` so the reserve matches the
-/// collection `build` emits: a segment with a zerofill tail (`vmsize` >
-/// `filesize`, bss) takes its whole extent, as `build` lays it out and the
-/// kernel materializes it. The collection is placed just below the trust
-/// caches and the Boot KC, so a reserve smaller than the built collection
-/// would let it overrun into them.
-fn segments_size(kexts: &[KextInput<'_>]) -> Result<u64, Error> {
-    let parsed: Vec<kext::Kext<'_>> = kexts.iter().map(parse).collect::<Result<_, _>>()?;
-    let mut off = 0u64;
-    for &oname in &COLL_ORDER {
-        if oname == "__TEXT" {
-            // The collection header and load commands take __TEXT's first page.
-            off = off
-                .checked_add(PAGE)
-                .ok_or(Error::Overflow("AuxKC header page"))?;
-        }
-        for k in &parsed {
-            for s in mapped(k) {
-                if collseg_name(&s.name) != Some(oname) {
-                    continue;
-                }
-                // vmsize, matching build's `page_up(s.vmsize)`: the collection
-                // reserves a segment's zerofill tail, not just its file bytes.
-                off = page_up(s.vmsize)
-                    .and_then(|n| off.checked_add(n))
-                    .ok_or(Error::Overflow("AuxKC segment layout"))?;
-            }
-        }
-    }
-    Ok(off)
-}
-
 /// The `__PRELINK_INFO` reserve: the base plist plus one dict per kext, each
 /// carrying its `Info.plist`'s inner keys and a few address integers. Sized by
 /// content (address-independent), rounded up to whole pages, at least two.
@@ -218,17 +183,150 @@ fn prelink_reserve(kexts: &[KextInput<'_>]) -> Result<u64, Error> {
     Ok(pages.max(2 * PAGE))
 }
 
-/// The byte length [`build`] produces for these kexts, computed from the layout
-/// alone (addresses don't change it: `__LINKEDIT` is one page, `__PRELINK_INFO`
-/// is sized from the kexts' `Info.plist`s). It refuses a kext `build` would
-/// refuse for its own layout, as `build` does; what it can't find is what
-/// depends on the kernel collection, such as an import nothing defines.
+/// The collection's layout: where each kext's mapped segments go, and the
+/// top-level segments that hold them. [`size`] and [`build`] both take it
+/// from [`layout`], so the room the boot reserves from `size` is the room
+/// `build` fills.
+struct Layout<'a> {
+    /// The kexts, parsed, in the order given.
+    kexts: Vec<kext::Kext<'a>>,
+    /// Where each kext's mapped segments go, in the same order.
+    placements: Vec<Placement>,
+    /// The collection's top-level segments, in file order.
+    coll: Vec<CollSeg>,
+    /// The offset of `__LINKEDIT`, which holds the chained fixups.
+    linkedit: u64,
+    /// The offset and size of `__PRELINK_INFO`.
+    prelink: (u64, u64),
+    /// The collection's byte length.
+    size: u64,
+}
+
+/// Lays out the collection for these kexts. Their mapped segments are
+/// coalesced by name, in [`COLL_ORDER`]: all the kexts' `__TEXT` into one
+/// top-level `__TEXT`, all `__TEXT_EXEC` into one `__TEXT_EXEC`, and so on.
+/// The kernel's fileset loader resolves a sub-kext's segments against the
+/// top-level segments by name, so there must be exactly one segment per name;
+/// a kext's own segments are therefore spread across the shared segments, as
+/// in any kernel collection. The collection header and load commands take
+/// `__TEXT`'s first page, ahead of the first kext's mach header. Each segment
+/// takes its whole `vmsize`, so its zerofill tail (bss) is real, zeroed space,
+/// as the kernel materializes it, and a rebase into it resolves.
+///
+/// One page of `__LINKEDIT` and the `__PRELINK_INFO` reserve, sized from the
+/// kexts' `Info.plist`s, follow. No address goes into the layout, so the
+/// collection's size is known before where it goes is.
+fn layout<'a>(kexts: &[KextInput<'a>]) -> Result<Layout<'a>, Error> {
+    let parsed: Vec<kext::Kext<'a>> = kexts.iter().map(parse).collect::<Result<_, _>>()?;
+    let mut coll: Vec<CollSeg> = Vec::new();
+    let mut off = 0u64;
+    let mut placements: Vec<Placement> = parsed
+        .iter()
+        .map(|_| Placement {
+            segs: Vec::new(),
+            load_addr: 0,
+            code_size: 0,
+            kmod_addr: 0,
+        })
+        .collect();
+    // Per-kext (lo, hi) vmaddr span, for code_size (kmod_info.size).
+    let mut span: Vec<(u64, u64)> = vec![(u64::MAX, 0u64); parsed.len()];
+    for &oname in &COLL_ORDER {
+        let seg_start = off;
+        if oname == "__TEXT" {
+            off = off
+                .checked_add(PAGE)
+                .ok_or(Error::Overflow("AuxKC header page"))?;
+        }
+        let mut initprot: Option<u32> = None;
+        for (ki, k) in parsed.iter().enumerate() {
+            for s in mapped(k) {
+                if collseg_name(&s.name) != Some(oname) {
+                    continue;
+                }
+                let content_off = off;
+                // place_one copies exe[fileoff..fileoff+filesize]; the collection
+                // reserves the full vmsize.
+                placements[ki].segs.push(Seg {
+                    fileoff: s.fileoff,
+                    filesize: s.filesize,
+                    vmsize: s.vmsize,
+                    pos: content_off,
+                    va: content_off,
+                });
+                span[ki].0 = span[ki].0.min(content_off);
+                span[ki].1 = span[ki].1.max(content_off.saturating_add(s.vmsize));
+                initprot.get_or_insert(s.initprot);
+                off = page_up(s.vmsize)
+                    .and_then(|n| off.checked_add(n))
+                    .ok_or(Error::Overflow("AuxKC segment layout"))?;
+            }
+        }
+        if off > seg_start {
+            coll.push(CollSeg {
+                name: oname,
+                initprot: initprot.unwrap_or(1),
+                fileoff: seg_start,
+                filesize: off - seg_start,
+                nsects: 0,
+            });
+        }
+    }
+    for (ki, (p, k)) in placements.iter_mut().zip(&parsed).enumerate() {
+        let id = kexts[ki].id;
+        p.load_addr = place_off(p, 0)
+            .ok_or_else(|| kext_error(id, KextError::Place(NO_HEADER_SEGMENT)))?
+            .0;
+        p.code_size = span[ki].1 - span[ki].0;
+        p.kmod_addr = place_off(p, k.kmod_info)
+            .ok_or_else(|| kext_error(id, KMOD_INFO_OUTSIDE))?
+            .0;
+    }
+
+    // __LINKEDIT: the shared chained-fixups blob and an empty symbol table.
+    let linkedit = off;
+    coll.push(CollSeg {
+        name: "__LINKEDIT",
+        initprot: 1,
+        fileoff: linkedit,
+        filesize: PAGE,
+        nsects: 0,
+    });
+    off = off
+        .checked_add(PAGE)
+        .ok_or(Error::Overflow("AuxKC linkedit"))?;
+
+    // __PRELINK_INFO: the prelink dictionary array, sized from the kexts'
+    // Info.plists.
+    let pi_off = off;
+    let pi_size = prelink_reserve(kexts)?;
+    coll.push(CollSeg {
+        name: "__PRELINK_INFO",
+        initprot: 3,
+        fileoff: pi_off,
+        filesize: pi_size,
+        nsects: 1,
+    });
+    off = off
+        .checked_add(pi_size)
+        .ok_or(Error::Overflow("AuxKC prelink"))?;
+
+    Ok(Layout {
+        kexts: parsed,
+        placements,
+        coll,
+        linkedit,
+        prelink: (pi_off, pi_size),
+        size: off,
+    })
+}
+
+/// The byte length [`build`] produces for these kexts, from their
+/// [`layout`]. It refuses a kext `build` would refuse for its own layout, as
+/// `build` does; what it can't find is what depends on the kernel collection,
+/// such as an import nothing defines.
 pub fn size(kexts: &[KextInput<'_>]) -> Result<u64, Error> {
-    let segs = segments_size(kexts)?;
-    let pi = prelink_reserve(kexts)?;
-    segs.checked_add(PAGE)
-        .and_then(|o| o.checked_add(pi))
-        .ok_or(Error::Overflow("AuxKC size"))
+    Ok(layout(kexts)?.size)
 }
 
 /// A top-level segment of the collection we emit.
@@ -538,101 +636,26 @@ pub fn build<'a>(
         return Err(Error::Place("no kexts to place"));
     }
 
-    // Parse every kext, then lay their mapped segments into the collection
-    // coalesced by name: all kexts' __TEXT into one top-level __TEXT, all
-    // __TEXT_EXEC into one __TEXT_EXEC, and so on, in COLL_ORDER. The kernel's
-    // fileset loader resolves a sub-kext's segments against the top-level
-    // segments by name, so there must be exactly one segment per name; a kext's
-    // own segments are therefore spread across the shared segments, as in any
-    // kernel collection. The collection header and load commands take __TEXT's
-    // first page, ahead of the first kext's mach header.
-    let mut placed: Vec<Placed<'_>> = Vec::with_capacity(kexts.len());
-    for ki in kexts {
-        placed.push(Placed {
-            k: parse(ki)?,
+    let Layout {
+        kexts: parsed,
+        placements,
+        coll,
+        linkedit: le_off,
+        prelink: (pi_off, pi_size),
+        size: total,
+    } = layout(kexts)?;
+    let placed: Vec<Placed<'_>> = kexts
+        .iter()
+        .zip(parsed)
+        .zip(placements)
+        .map(|((ki, k), p)| Placed {
+            k,
             info: ki.info,
             exe: ki.exe,
             id: ki.id,
-            p: Placement {
-                segs: Vec::new(),
-                load_addr: 0,
-                code_size: 0,
-                kmod_addr: 0,
-            },
-        });
-    }
-
-    // Lay out the coalesced top-level segments. `placements` is written here
-    // and moved back into `placed` below; keeping it separate lets the layout
-    // read each kext's segments (in `placed`) while writing its placement.
-    let mut coll: Vec<CollSeg> = Vec::new();
-    let mut off = 0u64;
-    let mut placements: Vec<Placement> = placed
-        .iter()
-        .map(|_| Placement {
-            segs: Vec::new(),
-            load_addr: 0,
-            code_size: 0,
-            kmod_addr: 0,
+            p,
         })
         .collect();
-    // Per-kext (lo, hi) vmaddr span, for code_size (kmod_info.size).
-    let mut span: Vec<(u64, u64)> = vec![(u64::MAX, 0u64); placed.len()];
-    for &oname in &COLL_ORDER {
-        let seg_start = off;
-        if oname == "__TEXT" {
-            off = off
-                .checked_add(PAGE)
-                .ok_or(Error::Overflow("AuxKC header page"))?;
-        }
-        let mut initprot: Option<u32> = None;
-        for ki in 0..placed.len() {
-            for s in mapped(&placed[ki].k) {
-                if collseg_name(&s.name) != Some(oname) {
-                    continue;
-                }
-                let content_off = off;
-                // place_one copies exe[fileoff..fileoff+filesize]; the collection
-                // reserves the full vmsize, so a segment's zerofill tail (bss) is
-                // real, zeroed space and a rebase into it resolves.
-                placements[ki].segs.push(Seg {
-                    fileoff: s.fileoff,
-                    filesize: s.filesize,
-                    vmsize: s.vmsize,
-                    pos: content_off,
-                    va: content_off,
-                });
-                span[ki].0 = span[ki].0.min(content_off);
-                span[ki].1 = span[ki].1.max(content_off.saturating_add(s.vmsize));
-                initprot.get_or_insert(s.initprot);
-                off = page_up(s.vmsize)
-                    .and_then(|n| off.checked_add(n))
-                    .ok_or(Error::Overflow("AuxKC segment layout"))?;
-            }
-        }
-        if off > seg_start {
-            coll.push(CollSeg {
-                name: oname,
-                initprot: initprot.unwrap_or(1),
-                fileoff: seg_start,
-                filesize: off - seg_start,
-                nsects: 0,
-            });
-        }
-    }
-    for ki in 0..placed.len() {
-        let id = placed[ki].id;
-        placements[ki].load_addr = place_off(&placements[ki], 0)
-            .ok_or_else(|| kext_error(id, KextError::Place(NO_HEADER_SEGMENT)))?
-            .0;
-        placements[ki].code_size = span[ki].1 - span[ki].0;
-        placements[ki].kmod_addr = place_off(&placements[ki], placed[ki].k.kmod_info)
-            .ok_or_else(|| kext_error(id, KMOD_INFO_OUTSIDE))?
-            .0;
-    }
-    for (pk, pl) in placed.iter_mut().zip(placements) {
-        pk.p = pl;
-    }
 
     // Each placed kext's defined-external symbols, at their collection
     // addresses. A placed kext's import of a symbol another placed kext exports
@@ -649,35 +672,6 @@ pub fn build<'a>(
         }
     }
 
-    // __LINKEDIT: the shared chained-fixups blob and an empty symbol table.
-    let le_off = off;
-    coll.push(CollSeg {
-        name: "__LINKEDIT",
-        initprot: 1,
-        fileoff: le_off,
-        filesize: PAGE,
-        nsects: 0,
-    });
-    off = off
-        .checked_add(PAGE)
-        .ok_or(Error::Overflow("AuxKC linkedit"))?;
-
-    // __PRELINK_INFO: the prelink dictionary array, sized from the kexts'
-    // Info.plists (its length depends on them, not on addresses, so the total
-    // collection size stays independent of the addresses in it).
-    let pi_off = off;
-    let pi_size = prelink_reserve(kexts)?;
-    coll.push(CollSeg {
-        name: "__PRELINK_INFO",
-        initprot: 3,
-        fileoff: pi_off,
-        filesize: pi_size,
-        nsects: 1,
-    });
-    off = off
-        .checked_add(pi_size)
-        .ok_or(Error::Overflow("AuxKC prelink"))?;
-
     // The collection's chained-fixups table over every kext's pointers. The
     // slots are filled with raw kernel-cache rebase words (below, after
     // placement); the kernel's deferred loader rebases and signs them.
@@ -693,8 +687,7 @@ pub fn build<'a>(
         ));
     }
 
-    let total = off as usize;
-    let mut new = vec![0u8; total];
+    let mut new = vec![0u8; total as usize];
 
     // Collection mach header, in __TEXT's first page. cputype/cpusubtype come
     // from the first kext (all the kexts are arm64e).

@@ -58,7 +58,7 @@ virtual size, not just its bytes in the file, both where it lays the
 segment out and in the room it keeps for the collection below the Boot KC.
 Short of that, a pointer into the bss lands outside the kext, and the
 built collection overruns its room into the trust caches and the Boot KC
-above it, and the kernel faults at entry (`segments_size` in `auxkc.rs`).
+above it, and the kernel faults at entry (`layout` in `auxkc.rs`).
 
 **Mark a placed kext's header `MH_DYLIB_IN_CACHE`.** The flag tells the
 kernel the Mach-O is already in a collection, so it slides the header's

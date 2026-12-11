@@ -1053,8 +1053,8 @@ pub fn prepare(
     if let Some(aux) = &aux_image {
         // The collection must fit the room reserved for it from `size`, or it
         // would overrun up into the trust caches and the Boot KC placed just
-        // above it. `size` and `build` lay out the same segments, so this holds;
-        // the check keeps a difference between them from corrupting memory.
+        // above it. `size` and `build` take the same layout, so this holds;
+        // the check keeps a mistake in that from corrupting memory.
         if aux.len() as u64 > aux_reserve {
             return Err(Error::Overflow("AuxKC larger than its reserve"));
         }
