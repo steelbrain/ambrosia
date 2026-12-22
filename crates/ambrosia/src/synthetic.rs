@@ -373,7 +373,7 @@ fn machine() -> Machine {
         ram_size: 0x2_0000_0000,
         pcie_window: (0x5000_0000, 0x1fff_0000),
         cpus: 2,
-        timebase_hz: None,
+        timebase_hz: 0,
         ecid: 0x0123_4567,
         rnd: 0x6a5a_78a3,
         serial: "SYNTH0001".into(),

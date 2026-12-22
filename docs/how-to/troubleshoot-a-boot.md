@@ -25,8 +25,9 @@ ambrosia: entering the kernel at 0x103920480
 Line by line:
 
 1. The firmware's version.
-2. What the machine's config block reports: the CPU count, the RAM range
-   and the ECID.
+2. What the machine's config block reports, the CPU count, the RAM range
+   and the ECID, then the generic timer's frequency
+   ([the machine](../machine.md#a-build-without-hvf-and-the-generic-timer-under-tcg)).
 3. The macOS install found on the root disk, by its volume group, and the
    directory of its boot objects, named for its boot manifest's SHA-384.
 4. The current NVRAM bank on the aux disk.
@@ -176,6 +177,9 @@ read but couldn't be laid out:
   0xfe00 or 0x20, so the manifest was not personalized for a vmapple
   guest. In a restore boot, the boot manifest is the bundle's
   `apticket.der`.
+- `a CPU's timebase-frequency in the device tree template is <n> bytes long, not 4 or 8`:
+  the guest's device tree has the property in a form Ambrosia can't write
+  the timer's frequency in, so the guest's macOS needs a newer Ambrosia.
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:
   `/arm-io` already has a node by the name `DisplayNode` gives display
   `<i>`, counting from 0.

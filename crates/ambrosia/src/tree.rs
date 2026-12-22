@@ -28,8 +28,9 @@ pub struct Machine {
     pub pcie_window: (u64, u64),
     /// How many CPUs the machine has.
     pub cpus: u32,
-    /// The generic timer frequency in Hz, if the machine reports one.
-    pub timebase_hz: Option<u64>,
+    /// The generic timer's frequency in Hz, as `CNTFRQ_EL0` gives it in 32
+    /// bits, or 0 if nothing has set that register.
+    pub timebase_hz: u32,
     /// The VM's ECID, its unique chip ID.
     pub ecid: u64,
     /// The random value the VMM draws for the VM.
@@ -150,6 +151,8 @@ pub enum Error {
     /// arm-io's `ranges` aren't the one range every template has, don't
     /// start below the PCIe window, or run past the end of the address space.
     BadArmIoRanges,
+    /// A CPU's `timebase-frequency` is this many bytes long, neither 4 nor 8.
+    BadTimebase(usize),
     /// A template directive asks for a value longer than 4 KiB, which no
     /// template's directives do.
     BadDirective,
@@ -180,6 +183,11 @@ impl fmt::Display for Error {
             Error::BadArmIoRanges => f.write_str(
                 "/arm-io's ranges are not one range that starts at or below the PCIe window \
                  and ends in the address space",
+            ),
+            Error::BadTimebase(len) => write!(
+                f,
+                "a CPU's timebase-frequency in the device tree template is {len} bytes long, \
+                 not 4 or 8"
             ),
             Error::BadDirective => {
                 f.write_str("a directive in the device tree template asks for more than 4 KiB")
@@ -551,7 +559,7 @@ pub fn populate(
     cpus.set_u32("max_cpus", cpus.children.len() as u32);
     cpus.children
         .retain(|c| c.get_u32("cpu-id").is_some_and(|id| id < m.cpus));
-    set_timebase(cpus, m.timebase_hz);
+    set_timebase(cpus, m.timebase_hz)?;
 
     // A restore boot keeps avp-ctrr; an installed-system boot has no CTRR
     // device and removes it.
@@ -566,24 +574,23 @@ pub fn populate(
     Ok(())
 }
 
-/// XNU converts counter ticks to elapsed time using each CPU's timebase.
-/// Keep the width the template gives and leave unrelated clocks alone.
-fn set_timebase(cpus: &mut Node, hz: Option<u64>) {
-    let Some(hz) = hz.filter(|&hz| hz != 0) else {
-        return;
-    };
+/// Gives each CPU's `timebase-frequency` the generic timer's frequency, `hz`,
+/// in the width the template has it. XNU turns the timer's ticks into time by
+/// it. A frequency of 0 is none, and leaves the template's.
+fn set_timebase(cpus: &mut Node, hz: u32) -> Result<(), Error> {
+    if hz == 0 {
+        return Ok(());
+    }
+    let key = "timebase-frequency";
     for cpu in &mut cpus.children {
-        let key = "timebase-frequency";
         match cpu.get(key).map(<[u8]>::len) {
-            Some(4) => {
-                if let Ok(hz) = u32::try_from(hz) {
-                    cpu.set_u32(key, hz);
-                }
-            }
-            Some(8) => cpu.set_u64(key, hz),
-            _ => {}
+            Some(4) => cpu.set_u32(key, hz),
+            Some(8) => cpu.set_u64(key, hz.into()),
+            Some(len) => return Err(Error::BadTimebase(len)),
+            None => {}
         }
     }
+    Ok(())
 }
 
 /// Fills in or drops each flagged property anywhere in the tree, as its
@@ -1029,7 +1036,7 @@ mod tests {
             ram_size: 0x2_0000_0000,
             pcie_window: (0x5000_0000, 0x1fff_0000),
             cpus: 2,
-            timebase_hz: None,
+            timebase_hz: 0,
             ecid: 0x1234_5678_9abc_def0,
             rnd: 0x6a5a_78a3,
             serial: "1234".into(),
@@ -1058,7 +1065,7 @@ mod tests {
         cpus.children.push(cpu);
 
         for hz in [1_000_000_000u32, 24_000_000] {
-            set_timebase(&mut cpus, Some(hz.into()));
+            set_timebase(&mut cpus, hz).unwrap();
             assert_eq!(cpus.children[0].get(key), Some(hz.to_le_bytes().as_slice()));
             assert_eq!(
                 cpus.children[1].get(key),
@@ -1069,19 +1076,30 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_or_unrepresentable_timebase_keeps_the_template() {
+    fn no_frequency_keeps_the_templates_timebase() {
         let mut cpus = Node::default();
         let key = "timebase-frequency";
-        cpus.children.resize(3, Node::default());
+        cpus.children.resize(2, Node::default());
         cpus.children[0].set_u32(key, 24_000_000);
-        cpus.children[1].set(key, &[1, 2]);
-        for hz in [None, Some(0), Some(1 << 32)] {
-            set_timebase(&mut cpus, hz);
-            assert_eq!(cpus.children[0].get_u32(key), Some(24_000_000));
-        }
-        set_timebase(&mut cpus, Some(1_000_000_000));
-        assert_eq!(cpus.children[1].get(key), Some([1, 2].as_slice()));
-        assert_eq!(cpus.children[2].get(key), None);
+        set_timebase(&mut cpus, 0).unwrap();
+        assert_eq!(cpus.children[0].get_u32(key), Some(24_000_000));
+        // A CPU the template gives no timebase gets none.
+        set_timebase(&mut cpus, 1_000_000_000).unwrap();
+        assert_eq!(cpus.children[0].get_u32(key), Some(1_000_000_000));
+        assert_eq!(cpus.children[1].get(key), None);
+    }
+
+    #[test]
+    fn a_timebase_of_another_width_is_an_error() {
+        let mut cpus = Node::default();
+        cpus.children.resize(1, Node::default());
+        cpus.children[0].set("timebase-frequency", &[1, 2]);
+        let e = set_timebase(&mut cpus, 24_000_000).unwrap_err();
+        assert_eq!(e, Error::BadTimebase(2));
+        assert_eq!(
+            e.to_string(),
+            "a CPU's timebase-frequency in the device tree template is 2 bytes long, not 4 or 8"
+        );
     }
 
     #[test]

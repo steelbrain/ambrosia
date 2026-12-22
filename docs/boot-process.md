@@ -488,10 +488,11 @@ iBoot also writes breadcrumbs of its own, such as `iboot-handoff` and
 `preoslog`. Ambrosia writes none of them, and macOS boots without them.
 
 **`/cpus`** keeps only the CPUs whose `cpu-id` is below the machine's CPU
-count. `max_cpus` is the template's count. Ambrosia writes the generic
-timer frequency to each remaining CPU's `timebase-frequency`, keeping
-the property's width (4 or 8 bytes). A zero frequency leaves the
-template unchanged.
+count. `max_cpus` is the template's count. Each remaining CPU's
+`timebase-frequency`, by which XNU turns the generic timer's ticks into
+time, gets the frequency `CNTFRQ_EL0` gives, in the width the template has
+the property, 4 or 8 bytes. Another width stops the boot with a line that
+says so. When the register reads zero, the template's frequency stays.
 
 **`/arm-io`** loses the nodes of devices the machine doesn't have:
 

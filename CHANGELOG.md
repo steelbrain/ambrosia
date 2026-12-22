@@ -7,9 +7,12 @@ release's image is published with the release.
 
 ## Unreleased
 
-- Ambrosia logs the generic timer frequency and gives it to macOS in the
-  device tree. With a 1 GHz timer and the template's 24 MHz timebase,
-  the guest clock used to run about 42 times too fast.
+- The device tree gives each CPU the generic timer's own frequency, from
+  `CNTFRQ_EL0`, where it had the template's 24 MHz whatever the machine's
+  timer counted at. On a 1 GHz timer the guest's clock ran about 42 times
+  too fast. The log's second line ends with the frequency, as
+  `timebase <n> Hz`
+  ([docs/machine.md](docs/machine.md#a-build-without-hvf-and-the-generic-timer-under-tcg)).
 - Each CPU the kernel starts sets the boot CPU's pointer authentication keys
   itself, with code Ambrosia writes into the kernel's reset vector. The VMM
   no longer has to start a CPU on the keys of the CPU that started it, so

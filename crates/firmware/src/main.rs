@@ -147,14 +147,21 @@ fn timer() -> u64 {
     t
 }
 
+/// The generic timer's frequency in Hz. `CNTFRQ_EL0` holds it in its low 32
+/// bits; the rest are reserved.
+fn timer_hz() -> u32 {
+    let hz: u64;
+    // SAFETY: reads the counter's frequency register.
+    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) hz) };
+    hz as u32
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn main() -> ! {
     log!("Ambrosia {}", env!("CARGO_PKG_VERSION"));
     let plan = Plan::new(mmu::RAM_BASE, cfg::ram_size());
     let (ram_base, ram_end) = plan.ram;
-    let timebase_hz: u64;
-    // SAFETY: CNTFRQ_EL0 is readable at EL1 and gives the counter frequency in Hz.
-    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) timebase_hz) };
+    let timebase_hz = timer_hz();
     log!(
         "{} CPUs, RAM {:#x}-{:#x}, ECID {:#x}, timebase {} Hz",
         cfg::nr_cpus(),
@@ -196,7 +203,7 @@ extern "C" fn main() -> ! {
         ram_size: ram_end - ram_base,
         pcie_window: PCIE_WINDOW,
         cpus: cfg::nr_cpus(),
-        timebase_hz: (timebase_hz != 0).then_some(timebase_hz),
+        timebase_hz,
         ecid: cfg::ecid(),
         rnd: cfg::rnd(),
         serial: cfg::serial(),

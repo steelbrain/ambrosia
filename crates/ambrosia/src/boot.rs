@@ -1489,7 +1489,7 @@ mod tests {
             ram_size: 0x2_0000_0000,
             pcie_window: (0x5000_0000, 0x1fff_0000),
             cpus: 4,
-            timebase_hz: None,
+            timebase_hz: 0,
             ecid: 1,
             rnd: 0x6a5a_78a3,
             serial: "1234".into(),
