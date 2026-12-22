@@ -34,19 +34,29 @@ flat-namespace imports against the whole collection, so Ambrosia takes
 the union of every member's external symbols, with the kernel's own
 definition winning a duplicate (`Header::all_symbols` in `macho.rs`).
 
-**Leave the Auxiliary KC's pointers unsigned.** The kernel's deferred
-loader walks the collection's chained fixups, adds the base of the
+**Leave the Auxiliary KC's pointers unsigned.** As it sets up its memory,
+the kernel walks the collection's chained fixups, adds the base of the
 collection each word names, and signs every authenticated slot itself.
-Pointers signed in advance are authenticated by a loader that never signed
-them, and the kext's start traps (FEAT_FPAC). So the slots are written as
-raw `DYLD_CHAINED_PTR_64_KERNEL_CACHE` words (`build_chain` in
-`auxkc.rs`).
+A pointer signed in advance is one the kernel never signed, and the kext's
+start traps on it (FEAT_FPAC). So the slots are written as raw
+`DYLD_CHAINED_PTR_64_KERNEL_CACHE` words (`build_chain` in `auxkc.rs`).
 
 **Link the Auxiliary KC at zero.** The kernel adds the collection's load
 address, which it takes from `/chosen/memory-map`'s `AuxKC-mach_header`,
 to every structural address in it. The prelink dictionary's load addresses
 and `_PrelinkKmodInfo` are offsets the loader adds the load address to as
 well, so an absolute value there is added twice and wraps.
+
+**The kernel maps the Auxiliary KC early and starts its kexts late.**
+`arm_vm_init` applies the collection's fixups and maps its code executable,
+before the kernel starts another CPU or a driver. Only registering and
+starting the kexts waits for early user space. So a redirect into a placed
+kext works from the end of `arm_vm_init` on, before the kext's constructors
+and start routine have run. `arm_init` calls some functions, `_kprintf`
+among them, before that, when the kext is mapped but its pointers are not
+yet rebased; a kext that stores to one then breaks the chain, and the
+kernel panics as it starts the kext
+([when its code can run](replacing-iboot.md#the-auxiliary-kernel-collection)).
 
 **Put the Auxiliary KC below the Boot KC.** The kernel's VM bootstrap
 panics unless the Auxiliary KC's lowest segment lies below the Boot KC's

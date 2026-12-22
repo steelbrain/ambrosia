@@ -25,7 +25,9 @@ release's image is published with the release.
   ([docs/machine.md](docs/machine.md#ram-at-4-gib-and-a-pcie-window-below-it)).
 - `Kernel` > `Redirect` sends a kernel collection function's callers to a
   placed kext's function, with a jump in place of the function's first
-  instructions ([docs/configuration.md](docs/configuration.md#kernel--redirect)).
+  instructions. The jump works before user space too, from the time the
+  kernel has set up its memory
+  ([docs/configuration.md](docs/configuration.md#kernel--redirect)).
 - Two enabled kexts under `Kernel` > `Add` with one `CFBundleIdentifier`
   stop the boot with a configuration error, and `ambrosia-bundle` refuses
   them, since the kernel holds one kext by a name

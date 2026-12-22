@@ -24,11 +24,11 @@ guest that the kernel started it.
    name in the kernel, in one of the kernel collection's kexts, or in
    another kext of the same configuration. It gives the kernel each kext's
    Info.plist keys as they are.
-3. Once it is running, the kernel loads the Auxiliary kernel collection,
-   rebases and signs the kexts' pointers itself, and treats each kext as
-   any kext in an Auxiliary collection: it calls the kext's `kmod_info`
-   start routine when it loads it, and starts the IOService classes its
-   `IOKitPersonalities` match.
+3. As it sets up its memory, the kernel maps the Auxiliary kernel
+   collection and rebases and signs the kexts' pointers itself. Once early
+   user space runs, it treats each kext as any kext in an Auxiliary
+   collection: it calls the kext's `kmod_info` start routine, and starts
+   the IOService classes its `IOKitPersonalities` match.
 
 The kext needs no code signature, trust cache entry or `kmutil` step. The
 guest runs with developer mode force-enabled, as the `vmapple` machine
@@ -112,6 +112,28 @@ The kernel reads the rest, as it does for any kext:
   classes to. The example's one personality matches `IOResources`, which
   every system has, with its own `IOMatchCategory`, so that it doesn't
   compete with other drivers there.
+
+### Code that runs before user space
+
+The kernel starts the kext only once early user space runs. Code that must
+run sooner, such as a stand-in for what a driver asks of the machine as it
+mounts the root volume, takes the calls of one of the kernel collection's
+functions, with [`Kernel` > `Redirect`](../configuration.md#kernel--redirect).
+The kernel maps the kext's code, constants and variables, and rebases and
+signs its pointers, before it starts any driver or another CPU, so the jump
+works from then on. A function the kernel calls even earlier, such as
+`_kprintf`, must not be redirected: the kext's pointers aren't final yet.
+
+Until the kernel starts the kext, its C++ constructors and its start
+routine haven't run. So a function that takes calls before then:
+
+- uses only variables whose values the compiler puts in the file, or zero,
+  and no global C++ object with a constructor;
+- sets up what else it needs itself, on its first call. The kernel can make
+  that call on any CPU;
+- finds what the function it replaces used, such as a C++ object's fields,
+  from its arguments, since it can't call the replaced function: the jump
+  took its first instructions.
 
 ## Bundling it
 

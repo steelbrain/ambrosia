@@ -1049,10 +1049,10 @@ pub fn prepare(
     // it takes from phystokv(AuxKC-mach_header): aux_va, the linear-map virtual
     // address of aux_at. So the collection's vmaddrs are offsets from its
     // start, and each kext's own pointers are left as raw kernel-cache chain
-    // words for the kernel's deferred AuxKC loader to rebase and sign: a rebase
-    // targets this collection by its zero-based offset, a bind the Boot KC by
-    // the resolved symbol's offset from `lo`. The handover records where each
-    // kext landed, and the AuxKC kexts' exports are what redirects jump to.
+    // words for the kernel to rebase and sign as it maps the collection: a
+    // rebase targets this collection by its zero-based offset, a bind the Boot
+    // KC by the resolved symbol's offset from `lo`. The handover records where
+    // each kext landed, and the AuxKC kexts' exports are what redirects jump to.
     let aux_va = aux_at - phys_base + virt_base;
     let mut aux_exports: BTreeMap<String, u64> = BTreeMap::new();
     let (aux_image, placed): (Option<Vec<u8>>, Vec<PlacedKext<'_>>) = if aux_kexts.is_empty() {
@@ -1078,7 +1078,7 @@ pub fn prepare(
     };
     // The configuration's redirects: each function's first instructions
     // become a jump to a placed kext's function at its runtime address, where
-    // the kernel loads the AuxKC.
+    // the kernel maps the AuxKC in arm_vm_init, long before it starts the kext.
     for r in &config.redirects {
         let to = aux_exports
             .get(&r.to)

@@ -20,17 +20,17 @@
 //! collection's `_BootKCID` is set to the loaded Boot KC's `LC_UUID`
 //! (`validateKCFileSetUUID`), and its `_PrelinkKCID` to the collection's own.
 //!
-//! A kext's pointers are **not** pre-signed. The AuxKC is started by the
-//! kernel's deferred in-memory-AuxKC loader, which walks the collection's own
-//! chained-fixups table and rebases and signs every pointer there itself
+//! A kext's pointers are **not** pre-signed. As it maps the AuxKC, in
+//! `arm_vm_init`, the kernel walks the collection's own chained-fixups table
+//! and rebases and signs every pointer there itself
 //! (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`: `basePointers[cacheLevel] + target`,
 //! then a PAC sign for an `isAuth` slot). So Ambrosia emits one real
 //! chained-fixups table covering every kext — each kext's rebases and binds as
 //! a zero-based kernel-cache rebase word, `cacheLevel` 3 (this Auxiliary KC)
 //! for a pointer into itself and `cacheLevel` 0 (the Boot KC) for a bind to a
 //! kernel symbol — and leaves the slots as raw chain words for the kernel to
-//! sign. A slot signed here would have the loader authenticate a pointer it did
-//! not sign, which traps (FEAT_FPAC) when the kext starts.
+//! sign. A slot signed here would be a pointer the kernel did not sign, which
+//! traps (FEAT_FPAC) when the kext starts.
 
 use crate::boot::{Error, KextError, insert_prelink, prelink_dict};
 use crate::bytes;
@@ -406,7 +406,7 @@ fn bind_target(
 
 /// The kernel-cache fixup word for a bind at `ordinal`. `auth`/`key`/`addr_div`/
 /// `diversity` carry the import's signing schema; an `auth` bind, Boot-KC or
-/// sibling, is signed by the kernel's deferred loader like any other slot.
+/// sibling, is signed by the kernel like any other slot.
 #[allow(clippy::too_many_arguments)]
 fn bind_word(
     k: &kext::Kext<'_>,
@@ -492,7 +492,7 @@ fn aux_target(va: u64) -> Result<u64, KextError> {
 /// payload) covering every placed kext's pointers, and the raw kernel-cache word
 /// each pointer slot takes. Returns `(blob, slots)`: `blob` is the table for
 /// `__LINKEDIT`, `slots` the `(collection file offset, word)` pairs to write
-/// over the placed pointers. The kernel's deferred loader walks the table,
+/// over the placed pointers. The kernel walks the table,
 /// rebases each word by `basePointers[cacheLevel]`, and signs an `isAuth` slot.
 ///
 /// A rebase or auth-rebase points into this collection (`cacheLevel` 3, target
@@ -683,7 +683,7 @@ pub fn build<'a>(
 
     // The collection's chained-fixups table over every kext's pointers. The
     // slots are filled with raw kernel-cache rebase words (below, after
-    // placement); the kernel's deferred loader rebases and signs them.
+    // placement); the kernel rebases and signs them.
     let chain_kexts: Vec<(&str, &Placement, &kext::Kext<'_>)> =
         placed.iter().map(|pk| (pk.id, &pk.p, &pk.k)).collect();
     let Chain {
@@ -820,7 +820,7 @@ pub fn build<'a>(
     }
 
     // Write each placed pointer slot's raw kernel-cache rebase word, threaded
-    // into the chain, for the kernel's deferred loader to rebase and sign.
+    // into the chain, for the kernel to rebase and sign.
     for &(pos, word) in &cf_slots {
         put_u64(&mut new, pos as usize, word);
     }

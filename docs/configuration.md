@@ -147,7 +147,8 @@ Ambrosia places no kext in the Boot KC. An entry with an `Early` key,
 whatever its value and whether or not it is enabled, stops the boot with
 `bad configuration: config.plist: Kernel.Add[<i>] has an Early key, but Ambrosia places every kext in the Auxiliary KC and has no Early`,
 so that a kext meant to start before user space doesn't start later with
-nothing said.
+nothing said. Code of a kext that must run before then can take the calls
+of a kernel function ([`Kernel` > `Redirect`](#kernel--redirect)).
 
 A kext's executable must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
 (linked with `-fixup_chains`), a `_kmod_info` symbol, and no
@@ -276,11 +277,26 @@ them, so a function shorter than 16 bytes can't be redirected. The
 redirects are made after the PAC nop pass and the `Kernel` > `Patch`
 entries, so a redirect replaces whatever those wrote in the function's
 first 16 bytes. The kext's function takes the same arguments and returns
-what the function would. It must be ready when the function is first
-called, and the kernel loads the Auxiliary KC only once early user space
-runs, so a function the kernel calls before then must not be redirected:
-its callers would jump into a kext the kernel hasn't loaded yet. Each
-redirect logs where it jumps:
+what the function would.
+
+The kext's function can run long before the kernel starts the kext. As the
+kernel sets up its memory, it rebases and signs the pointers of the
+Auxiliary KC and maps its code executable. That comes before it starts
+another CPU or a driver and before it mounts the root volume. From then on
+a redirected function's callers can jump to the kext. Only once early user
+space runs does the kernel run the kext's C++ constructors and start
+routine and match its personalities. So a function that is called before
+then needs a target that does without them: it can use the kext's constants
+and its variables as they are initialized in the file, and call the
+kernel's functions
+([code that runs before user space](how-to/add-a-kext.md#code-that-runs-before-user-space)).
+
+Don't redirect a function the kernel calls before it has set up its
+memory, such as `_kprintf`. The kext's pointers, its imports' addresses
+among them, are not final until then, and a store to one breaks those the
+kernel has yet to rebase.
+
+Each redirect logs where it jumps:
 
 ```text
 ambrosia: redirect __ZN12ExampleClass7examineEPv -> _example_examine at 0xfffffe0028a59000

@@ -72,10 +72,10 @@ same offset in its block as its physical one. Around it:
 ## The Auxiliary kernel collection
 
 On a Mac, a third-party kext is linked into the Auxiliary kernel
-collection, which the kernel loads after the Boot KC, once early user
-space runs. On real hardware that needs Reduced Security. Ambrosia builds
-an Auxiliary KC in memory holding every kext the configuration names, and
-gives it to the kernel the way a booter gives one
+collection. The kernel maps it with the Boot KC and starts its kexts once
+early user space runs. On real hardware that needs Reduced Security.
+Ambrosia builds an Auxiliary KC in memory holding every kext the
+configuration names, and gives it to the kernel the way a booter gives one
 ([`auxkc.rs`](../../crates/ambrosia/src/auxkc.rs),
 [`place.rs`](../../crates/ambrosia/src/place.rs)).
 
@@ -88,7 +88,7 @@ guest:
   machine reports it, so it accepts the Auxiliary KC's kexts with no cdhash
   in any trust cache.
 - The Auxiliary KC's pointers are left as chained fixups, which the
-  kernel's loader rebases and signs itself, so Ambrosia signs nothing.
+  kernel rebases and signs itself, so Ambrosia signs nothing.
 
 **The collection.** It is an `MH_FILESET` linked at base zero. Every
 structural address in it, those of its segments and sections and each
@@ -168,6 +168,21 @@ reserves its size before it lays out anything else, from the same segment
 sizes it builds the collection with. `/chosen/memory-map` gets `AuxKC`, the
 whole collection, and `AuxKC-mach_header`, its base, both the same range,
 as the Boot KC's entries are written.
+
+**When its code can run.** `arm_vm_init`, which sets up the kernel's
+memory, applies the collection's fixups, maps its `__TEXT_EXEC` executable
+and leaves its `__DATA` writable. Every kernel from 13.6 to 27.2 does this,
+long before it starts another CPU or IOKit. What waits for early user space
+is `OSKext`'s part: registering the kexts, running their C++ constructors
+and start routines, and matching their personalities. So a
+[redirect](../configuration.md#kernel--redirect) into a placed kext works
+from the end of `arm_vm_init` on, and no kext has to be in the Boot KC to
+run code before user space. Before that, `arm_init` runs on page tables
+that map the whole 32 MiB block, the Auxiliary KC with it, so a redirected
+function it calls, such as `_kprintf`, does reach the kext. But the kext's
+pointers are still chained fixups there, and a store to one ends the chain
+early: the kernel leaves the rest of the page's pointers raw, and panics on
+the kext's start routine.
 
 Ambrosia also records what it placed under `/chosen/ambrosia`, for code
 that runs in the kernel to find ([the handover](handover.md)).
@@ -318,8 +333,9 @@ Ambrosia never writes `TTBR1_EL1`, which QEMU resets to zero.
   memory map points at an empty page.
 - **Apple's paravirtual devices.** Ambrosia has no driver, configuration
   key or handover field for them, and removes their nodes.
-- **Kexts in the Boot KC.** Every kext goes in the Auxiliary KC, which the
-  kernel loads once early user space runs. Making a kext a member of the
+- **Kexts in the Boot KC.** Every kext goes in the Auxiliary KC, whose
+  kexts the kernel starts once early user space runs, though a redirect
+  can reach their code before. Making a kext a member of the
   Boot KC would need the collection rebuilt with room for it: its later
   segments moved, and every reference into them, pointers and code alike,
   re-encoded. Ambrosia doesn't do it

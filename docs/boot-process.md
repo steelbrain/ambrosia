@@ -390,10 +390,11 @@ When the configuration adds kexts ([`Kernel` >
 collection that holds them all and places it below the kernel collection
 ([`auxkc.rs`](../crates/ambrosia/src/auxkc.rs),
 [`place.rs`](../crates/ambrosia/src/place.rs)). On a Mac a third-party
-kext goes in the Auxiliary KC, which the kernel loads once early user space
-runs. Building that collection in memory lets the kernel start the kexts
-with SIP on, where adding them to the Boot KC would change the collection
-whose signature iBoot checks.
+kext goes in the Auxiliary KC, which the kernel maps as it sets up its
+memory, and whose kexts it starts once early user space runs. Building
+that collection in memory lets the kernel start the kexts with SIP on,
+where adding them to the Boot KC would change the collection whose
+signature iBoot checks.
 
 The collection is an `MH_FILESET` linked at base zero. The kexts' segments
 are merged by name into its top-level `__TEXT`, `__TEXT_EXEC`,
@@ -401,7 +402,7 @@ are merged by name into its top-level `__TEXT`, `__TEXT_EXEC`,
 writable. Each kext gets its own fileset entry and prelink dictionary. An
 imported symbol resolves against every member of the kernel collection,
 then against the other placed kexts. The kexts' pointers are left as
-chained fixups for the kernel's loader to rebase and sign. No code
+chained fixups for the kernel to rebase and sign. No code
 signature or trust-cache entry is needed, since the guest runs with
 developer mode force-enabled, as the machine reports it.
 [Replacing iBoot](internals/replacing-iboot.md#the-auxiliary-kernel-collection)
@@ -425,7 +426,7 @@ ambrosia: AuxKC placed at phys <address>, virt <address>, <size> bytes, 1 kext(s
 Last, each `Kernel` > `Redirect` entry
 ([configuration](configuration.md#kernel--redirect)) turns a kernel
 collection function's first 16 bytes into a jump to a placed kext's
-function at its run-time address, where the kernel loads the Auxiliary
+function at its run-time address, where the kernel maps the Auxiliary
 KC. The jump is `ldr x16, #8`, `br x16` and the address. The function is
 the symbol as the entry the redirect names defines it, and its 16 bytes
 must lie in that entry's executable segments with no other symbol
