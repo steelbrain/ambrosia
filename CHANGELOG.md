@@ -5,7 +5,7 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
-## Unreleased
+## 0.1.4 - PAC keys, the timebase and redirects
 
 - The device tree gives each CPU the generic timer's own frequency, from
   `CNTFRQ_EL0`, where it had the template's 24 MHz whatever the machine's
