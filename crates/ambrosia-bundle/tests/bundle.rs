@@ -513,6 +513,18 @@ fn configuration_errors() {
         "config.plist: BootArgs is not a string",
     );
     refused(
+        "csr-data",
+        b"<dict><key>CsrActiveConfig</key><data>fwgAAA==</data></dict>",
+        |e| matches!(e, Error::Key { key, .. } if key == "CsrActiveConfig"),
+        "config.plist: CsrActiveConfig is not an integer",
+    );
+    refused(
+        "csr-range",
+        b"<dict><key>CsrActiveConfig</key><integer>0x100000000</integer></dict>",
+        |e| matches!(e, Error::CsrActiveConfig(0x1_0000_0000)),
+        "config.plist: CsrActiveConfig is 0x100000000, but the SIP flags are 32 bits",
+    );
+    refused(
         "bundle-path",
         b"<dict><key>Kernel</key><dict><key>Add</key><array><dict/></array></dict></dict>",
         |e| matches!(e, Error::Key { key, .. } if key == "Kernel.Add[0].BundlePath"),

@@ -59,6 +59,8 @@ A configuration bundle adds lines of its own:
   for them, and `graphics driver: <n> displays, but Graphics.DisplayNode
   names nodes for only <m>` when the device drives more displays than the
   configuration names nodes for;
+- `SIP flags <flags>, from CsrActiveConfig`, when the configuration sets
+  them;
 - `patch for <identifier>: <n> replaced`, one for each patch;
 - `AuxKC: ...` lines for the kexts it placed
   ([placing the kexts](../boot-process.md#placing-the-kexts));
@@ -71,7 +73,7 @@ A configuration bundle adds lines of its own:
 After `entering the kernel at ...` the serial port stays quiet: without
 boot arguments macOS logs nothing there. The boot has worked when the guest
 answers SSH, and `csrutil status` in it reports System Integrity Protection
-enabled:
+enabled, unless the configuration's `CsrActiveConfig` turned it off:
 
 ```sh
 ssh -p 10022 user@127.0.0.1 csrutil status

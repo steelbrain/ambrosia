@@ -7,6 +7,11 @@ release's image is published with the release.
 
 ## Unreleased
 
+- `CsrActiveConfig` in `config.plist` gives the guest its SIP flags, the
+  number OpenCore's `csr-active-config` holds, for a guest that is to run
+  with SIP off: `0x7f` turns it off. SIP stays on without the key. The log
+  gains the line `SIP flags <flags>, from CsrActiveConfig`
+  ([docs/configuration.md](docs/configuration.md#csractiveconfig)).
 - A guest whose LocalPolicy has `sip1` or `sip2`, the flags for an
   unauthenticated root volume and for a writable kernel text, gets them in
   the device tree as 32-bit booleans. Ambrosia wrote one byte, on which the

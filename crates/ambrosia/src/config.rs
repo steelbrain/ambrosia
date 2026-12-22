@@ -5,6 +5,8 @@
 //! ```text
 //! <dict>
 //!   <key>BootArgs</key>          <string>-v</string>  (optional, default none)
+//!   <key>CsrActiveConfig</key>   <integer>0</integer> (optional, default the
+//!                                                     guest's own)
 //!   <key>Kernel</key>
 //!   <dict>
 //!     <key>Add</key>
@@ -56,6 +58,10 @@
 //!
 //! `BootArgs` is the kernel's command line. A guest needs none, but they help
 //! in debugging: `serial=3 -v` puts the kernel's log on the UART.
+//!
+//! `CsrActiveConfig` is the guest's SIP flags, XNU's `csr_config_t`: 0 is SIP
+//! fully on. Without it the guest's own LocalPolicy gives them, which is SIP
+//! on unless someone turned it off there.
 //!
 //! A kext's `BundlePath` is its bundle's directory in the configuration
 //! bundle. Its Info.plist is at `Contents/Info.plist` there, and its
@@ -141,11 +147,14 @@ pub struct Driver<'a> {
 }
 
 /// What the configuration asks for. With no bundle, it is the default: no
-/// command line, kexts, patches or graphics driver.
+/// command line, SIP flags, kexts, patches or graphics driver.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config<'a> {
     /// The kernel's command line, from `BootArgs`.
     pub command_line: String,
+    /// The guest's SIP flags, from `CsrActiveConfig`. `None`, with no such
+    /// key, leaves them to the guest's LocalPolicy.
+    pub csr_active_config: Option<u32>,
     /// The enabled kexts of `Kernel` > `Add`, in order.
     pub kexts: Vec<Kext<'a>>,
     /// The enabled patches of `Kernel` > `Patch`, in order.
@@ -180,6 +189,8 @@ pub enum Error {
         /// The key's path in it, such as `Kernel.Add[0].BundlePath`.
         key: String,
     },
+    /// `CsrActiveConfig` is negative or more than 32 bits: its 64 bits.
+    CsrActiveConfig(u64),
     /// A patch whose `Find` is empty, or not as long as its `Replace`: its
     /// index in `Kernel` > `Patch`.
     PatchLength(usize),
@@ -223,6 +234,10 @@ impl fmt::Display for Error {
             Error::Key { file, key } => {
                 write!(f, "{file}: {key} is missing or has the wrong type")
             }
+            Error::CsrActiveConfig(v) => write!(
+                f,
+                "{config}: CsrActiveConfig is {v:#x}, but the SIP flags are 32 bits"
+            ),
             Error::PatchLength(i) => write!(
                 f,
                 "{config}: Kernel.Patch[{i}]: Find is empty or not as long as Replace"
@@ -379,6 +394,9 @@ impl<'a> Config<'a> {
             command_line: optional(&root, &top, "BootArgs", Value::as_str)?
                 .unwrap_or_default()
                 .to_string(),
+            csr_active_config: optional(&root, &top, "CsrActiveConfig", Value::as_u64)?
+                .map(|v| u32::try_from(v).map_err(|_| Error::CsrActiveConfig(v)))
+                .transpose()?,
             ..Config::default()
         };
 
@@ -471,7 +489,7 @@ impl<'a> Config<'a> {
 /// The keys [`Config::read`] reads, by where they are: the top level,
 /// `Kernel`, an entry of `Kernel` > `Add`, `Patch` and `Redirect`, and
 /// `Graphics`. `Early`, which it refuses, counts as read.
-const TOP_KEYS: &[&str] = &["BootArgs", "Kernel", "Graphics"];
+const TOP_KEYS: &[&str] = &["BootArgs", "CsrActiveConfig", "Kernel", "Graphics"];
 const KERNEL_KEYS: &[&str] = &["Add", "Patch", "Redirect", "ExportVtableDiscriminators"];
 const ADD_KEYS: &[&str] = &["BundlePath", "Enabled", "Early"];
 const PATCH_KEYS: &[&str] = &[
@@ -741,6 +759,7 @@ mod tests {
         );
         // Every key Config::read reads is known.
         let all = br#"<dict><key>BootArgs</key><string>-v</string>
+            <key>CsrActiveConfig</key><integer>0</integer>
             <key>Kernel</key><dict>
               <key>Add</key><array><dict><key>BundlePath</key><string>K</string>
                 <key>Enabled</key><false/><key>Early</key><false/></dict></array>
@@ -757,6 +776,40 @@ mod tests {
               <key>DisplayNode</key><string>display0</string></dict>
             </dict>"#;
         assert!(unknown_keys(&plist::parse(all).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn reads_the_sip_flags() {
+        let read = |value: &str| {
+            let text = format!("<dict><key>CsrActiveConfig</key>{value}</dict>");
+            Config::read(&Bundle::parse(&config(&text, &[])).unwrap()).map(|c| c.csr_active_config)
+        };
+        for (value, flags) in [
+            ("<integer>0</integer>", 0),
+            ("<integer>127</integer>", 0x7f),
+            ("<integer>0x87f</integer>", 0x87f),
+            ("<integer>0xffffffff</integer>", u32::MAX),
+        ] {
+            assert_eq!(read(value), Ok(Some(flags)));
+        }
+        let none = config("<dict/>", &[]);
+        let none = Config::read(&Bundle::parse(&none).unwrap()).unwrap();
+        assert_eq!(none.csr_active_config, None);
+        // OpenCore's form of the value, four bytes of data, is refused.
+        assert_eq!(
+            read("<data>fwgAAA==</data>"),
+            Err(config_key("CsrActiveConfig".into()))
+        );
+        for (value, bits) in [
+            ("<integer>0x100000000</integer>", 1 << 32),
+            ("<integer>-1</integer>", u64::MAX),
+        ] {
+            assert_eq!(read(value), Err(Error::CsrActiveConfig(bits)));
+        }
+        assert_eq!(
+            Error::CsrActiveConfig(1 << 32).to_string(),
+            "config.plist: CsrActiveConfig is 0x100000000, but the SIP flags are 32 bits"
+        );
     }
 
     #[test]

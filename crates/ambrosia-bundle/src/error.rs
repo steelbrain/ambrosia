@@ -51,6 +51,8 @@ pub enum Error {
         /// The key's path, such as `Kernel.Add[0].BundlePath`.
         key: String,
     },
+    /// `CsrActiveConfig` is negative or more than 32 bits: its 64 bits.
+    CsrActiveConfig(u64),
     /// A patch whose `Find` is empty, or not as long as its `Replace`: its
     /// key path, such as `Kernel.Patch[0]`.
     PatchLength(String),
@@ -117,7 +119,7 @@ fn expected(key: &str) -> (&'static str, bool) {
         "Add" | "Patch" | "Redirect" | "ExportVtableDiscriminators" => ("an array", false),
         "Enabled" => ("a boolean, <true/> or <false/>", false),
         "Find" | "Replace" => ("data, base64 in <data>", true),
-        "Count" | "Expect" => ("an integer", false),
+        "CsrActiveConfig" | "Count" | "Expect" => ("an integer", false),
         "BundlePath" | "Identifier" | "Symbol" | "To" | "CFBundleIdentifier" => ("a string", true),
         _ => ("a string", false),
     }
@@ -204,6 +206,11 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
+            Error::CsrActiveConfig(v) => write!(
+                f,
+                "config.plist: CsrActiveConfig is {v:#x}, but the SIP flags are 32 bits; 0x7f \
+                 turns SIP off, and 0 on"
+            ),
             Error::PatchLength(key) => write!(
                 f,
                 "config.plist: {key}: Find must not be empty, and Replace must be as long as Find"

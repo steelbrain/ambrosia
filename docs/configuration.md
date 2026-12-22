@@ -115,6 +115,62 @@ bytes, the later kernels' 1024
 For debugging, `serial=3 -v` puts the kernel's log on the UART, after
 Ambrosia's own.
 
+### CsrActiveConfig
+
+An integer: the guest's System Integrity Protection flags, for a guest
+that is to run with SIP off, or with part of it off. Leave the key out to
+keep SIP on: without it the flags are those of the guest's own
+LocalPolicy, which has none unless someone turned SIP off in the guest.
+Neither Ambrosia nor a kext it adds needs SIP off.
+
+```xml
+<key>CsrActiveConfig</key>
+<integer>0x7f</integer>
+```
+
+The value is the kernel's `csr_config_t`, as `bsd/sys/csr.h` in Apple's
+XNU source defines it. `0x7f` turns SIP off, and `0` turns it on whatever
+the guest's policy says. Each bit allows one thing:
+
+| Bit | Allows |
+|---|---|
+| `0x1` | Kexts that aren't trusted. The kernel then also allows a kernel debugger. |
+| `0x2` | Changes to protected files. |
+| `0x4` | Attaching to any process. |
+| `0x8` | A kernel debugger. |
+| `0x10` | Apple's internal features. The kernel clears it on every Mac but Apple's own. |
+| `0x20` | DTrace without restrictions. |
+| `0x40` | Changes to protected NVRAM variables. |
+| `0x80` | Device configuration, which macOS gives its recovery system. |
+| `0x100` | Any recovery system. |
+| `0x200` | Kexts no one approved. |
+| `0x400` | Overriding the policy on which programs may run. |
+| `0x800` | A root volume its seal doesn't vouch for, what `csrutil authenticated-root disable` allows. |
+| `0x1000` | Research guests. |
+
+The kernel ignores a bit its version doesn't know. OpenCore's
+`csr-active-config` is the same number, written as four bytes of data with
+the lowest first: its `7F080000` is `0x87f` here.
+
+The flags hold for this boot alone and change nothing on the guest's
+disks: the next boot takes them from its own configuration. Ambrosia gives
+them to the kernel in the device tree
+([the device tree](boot-process.md#the-device-tree)) and logs them:
+
+```text
+ambrosia: SIP flags 0x7f, from CsrActiveConfig
+```
+
+`csrutil status` in the guest still says `enabled`. It goes by the
+security level of the guest's LocalPolicy, which Ambrosia leaves alone, and
+looks at the flags only under Permissive Security
+([why it stays](internals/lessons-learned.md#the-machine)). DTrace asks the
+kernel: `sudo dtrace -n 'BEGIN { exit(0) }'` prints
+`system integrity protection is on` unless the flags have `0x20`.
+
+A value of more than 32 bits, or a negative one, stops the boot with
+`bad configuration: config.plist: CsrActiveConfig is <value>, but the SIP flags are 32 bits`.
+
 ### Kernel > Add
 
 An array of kexts to add, each a dictionary:
@@ -433,6 +489,8 @@ the same problems on the host, with the firmware's own parsers.
   key's path, such as `Kernel.Add[0].BundlePath`, and `<file>` is
   `config.plist` or a kext's Info.plist, such as
   `Kexts/Hello.kext/Contents/Info.plist` for its `CFBundleIdentifier`.
+- `bad configuration: config.plist: CsrActiveConfig is <value>, but the SIP flags are 32 bits`:
+  the value is negative or larger than that.
 - `bad configuration: config.plist: Kernel.Patch[<i>]: Find is empty or not as long as Replace`.
 - `bad configuration: config.plist: Graphics.DisplayNode is empty or holds a /`,
   or `Graphics.DisplayNode[<i>]` for a name in an array: a node name is

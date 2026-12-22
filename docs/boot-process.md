@@ -476,7 +476,11 @@ firmware gives.
 - `boot-object-manifests` and `secure-boot-hashes`: where each manifest is
   in memory, and its SHA-384;
 - `asmb`: the LocalPolicy's properties, as `lp-<code>`, with `lp-sip1` and
-  `lp-sip2` as 32-bit booleans, the only size the kernel takes;
+  `lp-sip2` as 32-bit booleans, the only size the kernel takes. Two of
+  them are the kernel's SIP flags: `lp-sip0` holds all but the one for an
+  unauthenticated root volume, 0x800, which is `lp-sip1`. A configuration
+  with [`CsrActiveConfig`](configuration.md#csractiveconfig) gives both
+  from its value, in place of the policy's;
 - `memory-map`: the SEPFW page, the trust caches, the device tree, the
   boot arguments and the kernel collection's parts, with all-ones ranges
   for objects this machine doesn't have;

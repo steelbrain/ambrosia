@@ -978,6 +978,10 @@ pub fn prepare(
         ));
     }
 
+    if let Some(flags) = config.csr_active_config {
+        log(format_args!("SIP flags {flags:#x}, from CsrActiveConfig"));
+    }
+
     // Measure the device tree, now that the handover's nodes are known, from a
     // copy filled with placeholder addresses: its byte length is what the real
     // fill must fit, and the kernel's boot arguments follow it in memory. The
@@ -985,6 +989,10 @@ pub fn prepare(
     // has one when the real fill will.
     let fill = |tree: &mut Node, at: &Placement, placed: &[PlacedKext<'_>]| {
         tree::populate(tree, m, &objects, at, placed, &vtables, seed, false)
+            .and_then(|()| match config.csr_active_config {
+                Some(flags) => tree::set_sip_flags(tree, flags),
+                None => Ok(()),
+            })
             .map_err(Error::Populate)
     };
     let placeholder = Placement {

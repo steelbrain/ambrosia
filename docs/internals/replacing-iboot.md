@@ -201,8 +201,10 @@ fill. Ambrosia fills it as iBoot does
 - **The security state.** `/chosen` gets the values of a Full Security
   boot, such as `secure-boot`, `effective-security-mode-ap` and
   `effective-production-status-ap`, each 1, and `/chosen/asmb` the
-  LocalPolicy's properties. SIP is on, and nothing tells the kernel
-  otherwise.
+  LocalPolicy's properties. The kernel takes its SIP flags from there. A
+  Full Security policy has none, so SIP is on, unless the configuration's
+  [`CsrActiveConfig`](../configuration.md#csractiveconfig) turns some of
+  it off.
 - **The boot.** The install's identity and root hash, the boot manifest's
   properties and hashes, the random seeds, NVRAM, and the memory maps.
 - **The machine.** The CPUs the machine has, the devices it has, and its

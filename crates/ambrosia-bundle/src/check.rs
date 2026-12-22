@@ -166,6 +166,7 @@ fn config_error(e: config::Error) -> Error {
         config::Error::Plist(file, e) => Error::Plist(file, e),
         config::Error::NotADict => Error::NotADict,
         config::Error::Key { file, key } => Error::Key { file, key },
+        config::Error::CsrActiveConfig(v) => Error::CsrActiveConfig(v),
         config::Error::PatchLength(i) => Error::PatchLength(format!("Kernel.Patch[{i}]")),
         config::Error::DisplayNode(key) => Error::DisplayNode(key),
         config::Error::DisplayNodeTwice(name) => Error::DisplayNodeTwice(name),

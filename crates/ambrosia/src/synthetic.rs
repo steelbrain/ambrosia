@@ -729,6 +729,76 @@ fn both_boots_set_the_keys_at_the_reset_vector() {
     }
 }
 
+/// `CsrActiveConfig` reaches `/chosen/asmb` in the two properties the kernel
+/// reads, over the policy's own, and is logged. Without it the policy's stay.
+/// The policy's security level, `smb0` and `smb1`, stays either way.
+#[test]
+fn the_sip_flags_reach_the_device_tree() {
+    let mut o = Objects::new();
+    let m = machine();
+    // The tree's lp-sip0, lp-sip1, lp-smb0 and lp-smb1, and the log's line.
+    let run = |o: &Objects, flags: Option<u32>| {
+        let mut ram = Ram::new(&m);
+        let mut logged = Vec::new();
+        let config = Config {
+            csr_active_config: flags,
+            ..Config::default()
+        };
+        let h = boot::prepare(
+            &m,
+            &o.files(),
+            &config,
+            &mut ram,
+            LIMIT,
+            &[7; 48],
+            &mut |a| logged.push(alloc::format!("{a}")),
+        )
+        .unwrap();
+        // The boot arguments give the tree's virtual address and length.
+        let args = ram.bytes(h.boot_args, 0x70).unwrap();
+        let word = |at: usize| u64::from_le_bytes(args[at..at + 8].try_into().unwrap());
+        let (at, len) = (word(0x60) - word(8) + word(16), word(0x68) as u32);
+        let (tree, _) = Node::parse(ram.bytes(at, len as usize).unwrap()).unwrap();
+        let asmb = tree.find("chosen/asmb").unwrap();
+        logged.retain(|l| l.starts_with("SIP"));
+        let given = ["lp-sip0", "lp-sip1", "lp-smb0", "lp-smb1"]
+            .map(|name| asmb.get(name).map(<[u8]>::to_vec));
+        (given, logged.pop())
+    };
+    let line = |flags: u32| Some(alloc::format!("SIP flags {flags:#x}, from CsrActiveConfig"));
+    let sip = |sip0: u64, sip1: u32| {
+        (
+            Some(sip0.to_le_bytes().to_vec()),
+            Some(sip1.to_le_bytes().to_vec()),
+        )
+    };
+    let yes = || Some(vec![1]);
+
+    // The synthetic policy has smb0 alone, Reduced Security.
+    assert_eq!(run(&o, None), ([None, None, yes(), None], None));
+    for (flags, root) in [(0x7f, 0), (0x87f, 1), (0, 0)] {
+        let (sip0, sip1) = sip(flags.into(), root);
+        let want = [sip0, sip1, yes(), None];
+        assert_eq!(run(&o, Some(flags)), (want, line(flags)));
+    }
+
+    // A guest whose own policy has SIP off and an unauthenticated root.
+    let own = manifest(&[entry(
+        b"MANP",
+        &[
+            int(b"sip0", 0x7f),
+            boolean(b"sip1", true),
+            boolean(b"smb0", true),
+        ],
+    )]);
+    o.policy = img4(&im4p(b"lpol", &[0; 16]), &own);
+    let (sip0, sip1) = sip(0x7f, 1);
+    assert_eq!(run(&o, None), ([sip0, sip1, yes(), None], None));
+    let (sip0, sip1) = sip(0, 0);
+    let on = [sip0, sip1, yes(), None];
+    assert_eq!(run(&o, Some(0)), (on, line(0)));
+}
+
 /// Both boots check that the kernel collection ends below the limit before
 /// they unpack it, and stop with a line that says where it ends.
 #[test]

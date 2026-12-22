@@ -238,6 +238,17 @@ about one boot in ten of 26.6.2 or 27.0.1 under HVF never starts DHCP,
 though the VMM completed the driver's first control command. Offered with
 no control queue, the device brings the network up on every boot.
 
+**The security level is the LocalPolicy's alone.** A Mac's SIP is off only
+under Permissive Security, `lp-smb0` and `lp-smb1` in `/chosen/asmb`, and
+`csrutil status` says `enabled` at any other level, whatever the kernel's
+flags are. Setting the two for a guest with
+[`CsrActiveConfig`](../configuration.md#csractiveconfig) puts 14.6.1 and
+27.3 in a restart loop. Below Full Security, macOS checks its system
+cryptex against the manifest that isn't personalized, while the policy's
+`spih` is the hash of the one that is, so launchd can't mount the cryptex.
+The kernel takes its SIP flags at any level, so Ambrosia sets only those
+(`set_sip_flags` in `tree.rs`).
+
 **macOS 27 orders virtio capabilities.** It never starts a virtio device
 whose capabilities are linked from high offsets to low, as QEMU links
 them.

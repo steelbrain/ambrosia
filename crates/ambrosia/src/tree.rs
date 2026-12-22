@@ -845,6 +845,27 @@ fn local_policy(asmb: &mut Node, policy: &Manifest<'_>) {
     }
 }
 
+/// The SIP flag that lets the root volume be one its seal doesn't vouch for,
+/// XNU's `CSR_ALLOW_UNAUTHENTICATED_ROOT`.
+const ALLOW_UNAUTHENTICATED_ROOT: u32 = 1 << 11;
+
+/// Gives the kernel the SIP flags `flags`, XNU's `csr_config_t`, in place of
+/// the LocalPolicy's. The kernel takes them from `/chosen/asmb`'s `lp-sip0`,
+/// all but the one for an unauthenticated root volume, which it takes from
+/// `lp-sip1` alone.
+///
+/// The policy's security level, `smb0` and `smb1`, stays as it is, though a
+/// Mac's SIP is off only under Permissive Security. Below Full Security macOS
+/// takes its cryptexes' global manifest, and the policy's `spih` names the
+/// personalized one, so a level the policy doesn't have stops the boot.
+pub fn set_sip_flags(tree: &mut Node, flags: u32) -> Result<(), Error> {
+    let asmb = find(tree, "/chosen/asmb")?;
+    asmb.set_u64("lp-sip0", flags.into());
+    let root = flags & ALLOW_UNAUTHENTICATED_ROOT != 0;
+    asmb.set_u32("lp-sip1", root.into());
+    Ok(())
+}
+
 /// `/chosen/memory-map`: where each boot object is in memory.
 fn memory_map(mm: &mut Node, at: &Placement) {
     mm.set("SEPFW", &range(at.sepfw));
