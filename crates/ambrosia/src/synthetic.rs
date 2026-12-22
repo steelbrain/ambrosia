@@ -528,7 +528,7 @@ fn installed_boot_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "6a52139285a5e3623b16ea7a352663675d70daff0bc4973f0e043426ecc0ba587f6bec6e544a1aa155f15d68f326e60b"
+        "0c083c509f5e9cf3ceddf5825e1f8210ed73a52f8fd217ce89bb889ddf910b535b0ba34a7e09ea0d1af3f1de9c505848"
     );
     assert_eq!(
         log,
@@ -587,7 +587,7 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "934119d690f76bf68ad19b2e317203032a5771fb0b99dbbeaff32aaabfec8f5de1b48fd9c3ea9f9f694a5deed51540dc"
+        "62f2b0139c40cccc0f66823ab2e04bf48ad01d0cdf824deec61964edf29a5545b777306cc8982823f6e1394eadf8817c"
     );
     assert_eq!(
         log,
@@ -666,7 +666,7 @@ fn restore_boot_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "59362bd6857d81364020e4daf9febec5b8b293256c375925420175d6561443512994d9747214423e6cfce9f672f5da4a"
+        "4bf9d7cdce7be0e3dfd759e81913c42ea366f5a61a9efcd7426a832968e4a87d85d506b1c711912bfb6f35f9e825b72b"
     );
     assert_eq!(
         log,

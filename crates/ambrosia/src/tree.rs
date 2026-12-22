@@ -216,9 +216,17 @@ impl fmt::Display for Error {
 /// The panic log carveout's size, `/chosen/embedded-panic-log-size`.
 pub const PRAM_SIZE: u64 = 0x1fc000;
 
+/// Ambrosia's version. The core's unit tests take a fixed one, so that the
+/// digests they pin of what a boot writes hold from one release to the next.
+const VERSION: &str = if cfg!(test) {
+    "0.0.0"
+} else {
+    env!("CARGO_PKG_VERSION")
+};
+
 /// The firmware's name, where iBoot gives its version.
 pub fn firmware_version() -> String {
-    format!("Ambrosia-{}", env!("CARGO_PKG_VERSION"))
+    format!("Ambrosia-{VERSION}")
 }
 
 /// `b` in upper-case hex.
