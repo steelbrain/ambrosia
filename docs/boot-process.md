@@ -475,7 +475,8 @@ firmware gives.
   `manifest-object-properties`, those of its `krnl` entry;
 - `boot-object-manifests` and `secure-boot-hashes`: where each manifest is
   in memory, and its SHA-384;
-- `asmb`: the LocalPolicy's properties, as `lp-<code>`;
+- `asmb`: the LocalPolicy's properties, as `lp-<code>`, with `lp-sip1` and
+  `lp-sip2` as 32-bit booleans, the only size the kernel takes;
 - `memory-map`: the SEPFW page, the trust caches, the device tree, the
   boot arguments and the kernel collection's parts, with all-ones ranges
   for objects this machine doesn't have;

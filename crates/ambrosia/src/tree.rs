@@ -375,10 +375,13 @@ fn manifest_value(v: Value<'_>) -> Vec<u8> {
     }
 }
 
-/// A LocalPolicy property as iBoot writes it into `/chosen/asmb`: a boolean
-/// as one byte, an integer as 64 bits, data as its bytes.
-fn policy_value(v: Value<'_>) -> Vec<u8> {
+/// The LocalPolicy property `key` as `/chosen/asmb` holds it: a boolean as one
+/// byte, as iBoot writes `hrlp`, an integer as 64 bits, data as its bytes. The
+/// kernel reads `lp-sip1` and `lp-sip2` as 32-bit booleans as it starts, and
+/// panics on another size, so those two get 32 bits.
+fn policy_value(key: &[u8; 4], v: Value<'_>) -> Vec<u8> {
     match v {
+        Value::Bool(b) if matches!(key, b"sip1" | b"sip2") => u32::from(b).to_le_bytes().to_vec(),
         Value::Bool(b) => alloc::vec![u8::from(b)],
         Value::Int(i) => i.to_le_bytes().to_vec(),
         Value::Data(d) | Value::String(d) => d.to_vec(),
@@ -837,7 +840,7 @@ fn local_policy(asmb: &mut Node, policy: &Manifest<'_>) {
     for key in POLICY_KEYS {
         if let Some(v) = p.get(key) {
             let name = format!("lp-{}", core::str::from_utf8(*key).unwrap());
-            asmb.set(&name, &policy_value(v));
+            asmb.set(&name, &policy_value(key, v));
         }
     }
 }
@@ -1108,6 +1111,37 @@ mod tests {
             e.to_string(),
             "a CPU's timebase-frequency in the device tree template is 2 bytes long, not 4 or 8"
         );
+    }
+
+    /// The kernel panics on an `lp-sip1` or `lp-sip2` that isn't 32 bits.
+    #[test]
+    fn policy_properties_have_the_width_the_kernel_reads() {
+        use crate::im4m::{Entry, Property};
+        let property = |code: &[u8; 4], value| Property { code: *code, value };
+        let policy = Manifest {
+            raw: &[],
+            entries: vec![Entry {
+                code: *b"MANP",
+                properties: vec![
+                    property(b"hrlp", Value::Bool(true)),
+                    property(b"sip0", Value::Int(0x7f)),
+                    property(b"sip1", Value::Bool(true)),
+                    property(b"sip2", Value::Bool(false)),
+                    property(b"vuid", Value::Data(&[5; 16])),
+                ],
+            }],
+        };
+        let mut asmb = Node::default();
+        local_policy(&mut asmb, &policy);
+        for (name, want) in [
+            ("lp-hrlp", Some(&[1][..])),
+            ("lp-sip0", Some(&[0x7f, 0, 0, 0, 0, 0, 0, 0])),
+            ("lp-sip1", Some(&[1, 0, 0, 0])),
+            ("lp-sip2", Some(&[0, 0, 0, 0])),
+            ("lp-vuid", None),
+        ] {
+            assert_eq!(asmb.get(name), want, "{name}");
+        }
     }
 
     #[test]

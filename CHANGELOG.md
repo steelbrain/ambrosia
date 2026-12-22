@@ -5,6 +5,14 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
+## Unreleased
+
+- A guest whose LocalPolicy has `sip1` or `sip2`, the flags for an
+  unauthenticated root volume and for a writable kernel text, gets them in
+  the device tree as 32-bit booleans. Ambrosia wrote one byte, on which the
+  kernel panics before its first log line
+  ([docs/boot-process.md](docs/boot-process.md#the-device-tree)).
+
 ## 0.1.4 - PAC keys, the timebase and redirects
 
 - The device tree gives each CPU the generic timer's own frequency, from
