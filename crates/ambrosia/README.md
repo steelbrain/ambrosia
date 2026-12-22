@@ -15,9 +15,10 @@ disk.
 ## Modules
 
 - `boot`: lays out the kernel collection, trust caches, Auxiliary KC,
-  device tree, manifests and boot arguments in RAM, applies the PAC pass
-  and the configuration's patches, and gives the kernel's entry. Also
-  derives the boot's seed and the PAC keys.
+  device tree, manifests and boot arguments in RAM, applies the PAC pass,
+  has the other CPUs set their keys, applies the configuration's patches,
+  and gives the kernel's entry. Also derives the boot's seed and the PAC
+  keys.
 - `ram`: how the firmware uses guest RAM until the kernel runs: where the
   bundle, the heap and a restore ramdisk are, and which RAM the boot may
   write.
@@ -54,7 +55,8 @@ disk.
   `/chosen/ambrosia` handover.
 - `bootargs`: XNU's `boot_args`.
 - `nvram`: NVRAM's banks: finding the current one, and adding a variable.
-- `pac`: turns the kernel's PAC spins into `nop`s.
+- `pac`: turns the kernel's PAC spins into `nop`s, and has its reset vector
+  set the keys on every other CPU.
 - `bundle`: the configuration bundle, a cpio "newc" archive.
 - `config`: `config.plist`, and applying a patch.
 - `plist`: XML property lists.

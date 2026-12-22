@@ -17,6 +17,7 @@ ambrosia: NVRAM bank 1 of 2, generation 260
 ambrosia: NVRAM has no RTC offset: set it to zero
 ambrosia: kernel collection: 216 entries, 0x4dac000 bytes at 0x100a70000
 ambrosia: 19 PAC spins made nops
+ambrosia: PAC keys set at the reset vector, 0x103920000
 ambrosia: physBase 0x100000000 virtBase 0xfffffe0020000000 top 0x1058b0000 memSize 0x1ffb38000 slide 0x19a6c000
 ambrosia: entering the kernel at 0x103920480
 ```
@@ -35,9 +36,11 @@ Line by line:
 6. The kernel collection, unpacked and placed.
 7. How many of the kernel's PAC spins were made `nop`s. The 12.6 and 13.6
    kernels have none, and those of 14.6.1 to 27.2.1 have 19 each.
-8. The memory layout written into the boot arguments, and the kernel's
+8. Where the other CPUs start, which now sets their keys
+   ([boot process](../boot-process.md#the-other-cpus-keys)).
+9. The memory layout written into the boot arguments, and the kernel's
    slide.
-9. The jump into the kernel.
+10. The jump into the kernel.
 
 Where the boot directory has no `System/Library/Caches/apticket.der`, the
 boot manifest comes from the Preboot volume's `restore` directory, and a
@@ -185,6 +188,10 @@ read but couldn't be laid out:
 - `RAM starts at <address>, which is not on a 32 MiB boundary, so its first 32 MiB are not one of the blocks the kernel maps itself in`:
   the machine's RAM doesn't start where vmapple's does, at 4 GiB, or at
   another multiple of 32 MiB.
+- `the page of the kernel's entry point, <address>, doesn't start with the reset vector that sets the other CPUs' pointer authentication keys`:
+  the kernel's reset vector is not the branch and `nop`s Ambrosia writes
+  the keys into ([boot process](../boot-process.md#the-other-cpus-keys)),
+  so the guest's macOS needs a newer Ambrosia.
 - `no RAM at <address>: the config block gives RAM <base>-<end>, but a word written there doesn't read back; the machine must give RAM at 4 GiB`:
   the machine has no RAM at one end of the range Ambrosia takes for RAM:
   from 4 GiB, as large as the config block says. A QEMU whose `vmapple`
@@ -253,9 +260,6 @@ The log ends with `entering the kernel at ...`, but SSH never answers.
   capabilities are linked from high offsets to low, so the machine's
   virtio devices must link them in ascending order
   ([the machine](../machine.md#the-rest)).
-- **Only some CPUs come up, or the kernel panics on another CPU.** The VMM
-  must start each secondary CPU on the boot CPU's pointer authentication
-  keys ([the machine](../machine.md#secondary-cpus-on-the-boot-cpus-keys)).
 - **Under TCG**, see
   [running under TCG](run-under-tcg.md#problems-you-may-meet) for SME and
   the DMA config doorbell.

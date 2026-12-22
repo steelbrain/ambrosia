@@ -333,6 +333,7 @@ ambrosia: macOS <volume group UUID>, boot objects <manifest hash>
 ambrosia: NVRAM bank 1 of 2, generation 176
 ambrosia: kernel collection: 219 entries, 0x4ac8000 bytes at 0x1006f0000
 ambrosia: 19 PAC spins made nops
+ambrosia: PAC keys set at the reset vector, 0x103304000
 ambrosia: physBase 0x100000000 virtBase 0xfffffe0022000000 top 0x10524c000 memSize 0x1ffb38000 slide 0x1b6ec000
 ambrosia: entering the kernel at 0x103304480
 ```

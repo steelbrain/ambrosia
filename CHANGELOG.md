@@ -10,7 +10,14 @@ release's image is published with the release.
 - Ambrosia logs the generic timer frequency and gives it to macOS in the
   device tree. With a 1 GHz timer and the template's 24 MHz timebase,
   the guest clock used to run about 42 times too fast.
-
+- Each CPU the kernel starts sets the boot CPU's pointer authentication keys
+  itself, with code Ambrosia writes into the kernel's reset vector. The VMM
+  no longer has to start a CPU on the keys of the CPU that started it, so
+  every CPU comes up where PSCI's `CPU_ON` is the host kernel's or stock
+  QEMU's. The log gains the line
+  `PAC keys set at the reset vector, <address>`, and a kernel with another
+  vector stops the boot with a line that says so
+  ([docs/boot-process.md](docs/boot-process.md#the-other-cpus-keys)).
 - The boot checks that RAM answers at both ends of the range it takes for
   RAM, and on a machine without RAM there, such as a `vmapple` that keeps
   RAM at 0x70000000, stops with `no RAM at <address>: ...` before it writes

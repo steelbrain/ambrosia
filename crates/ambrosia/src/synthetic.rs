@@ -12,9 +12,10 @@ use crate::der;
 use crate::restore::Input;
 use crate::sha384::Sha384;
 use crate::tree::Machine;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 
 /// A DER element: `tag`, its length in the short or long form, then
 /// `contents`.
@@ -139,7 +140,7 @@ fn policy() -> Vec<u8> {
 const LO: u64 = 0xffff_fe00_0700_4000;
 
 /// A kernel collection: an `MH_FILESET` of five 16 KiB segments, an entry
-/// point in `__TEXT_EXEC`, an `LC_UUID`, and one member, `com.apple.kernel`,
+/// point and a reset vector in `__TEXT_EXEC`, an `LC_UUID`, and one member, `com.apple.kernel`,
 /// whose symbols are the two the test kexts import.
 fn kernel_collection() -> Vec<u8> {
     fn put32(d: &mut [u8], at: usize, v: u32) {
@@ -179,7 +180,7 @@ fn kernel_collection() -> Vec<u8> {
     put32(&mut d, at + 4, 16 + 68 * 4);
     put32(&mut d, at + 8, 6);
     put32(&mut d, at + 12, 68);
-    put64(&mut d, at + 16 + 32 * 8, LO + 0x4100);
+    put64(&mut d, at + 16 + 32 * 8, LO + 0x4480);
     at += 16 + 68 * 4;
     ncmds += 1;
     // LC_UUID.
@@ -230,8 +231,14 @@ fn kernel_collection() -> Vec<u8> {
         put64(&mut d, e + 8, *value);
     }
     d[0x10040..0x10040 + strings.len()].copy_from_slice(strings);
-    // Some code: the entry point and the two functions return.
-    for at in [0x4100, 0x4200, 0x4300] {
+    // The reset vector: a branch to the reset code at 0x4400, then nops.
+    for at in (0x4000..0x4200).step_by(4) {
+        put32(&mut d, at, 0xd503_201f);
+    }
+    put32(&mut d, 0x4000, 0x1400_0100);
+    // Some code: the two functions, the reset code and the entry point
+    // return.
+    for at in [0x4200, 0x4300, 0x4400, 0x4480] {
         put32(&mut d, at, 0xd65f_03c0);
     }
     d
@@ -521,7 +528,7 @@ fn installed_boot_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "5df06d2bdfc4eb0b9c1ec08ef8b6bda45e17c3719ab4e3d419792d21992d3863ce692b860a66ba0c83ddf60904fd8953"
+        "6a52139285a5e3623b16ea7a352663675d70daff0bc4973f0e043426ecc0ba587f6bec6e544a1aa155f15d68f326e60b"
     );
     assert_eq!(
         log,
@@ -529,6 +536,7 @@ fn installed_boot_writes_the_same_bytes() {
             "NVRAM bank 1 of 2, generation 7",
             "kernel collection: 1 entries, 0x14000 bytes at 0x10001c000",
             "0 PAC spins made nops",
+            "PAC keys set at the reset vector, 0x100020000",
             "physBase 0x100000000 virtBase 0xfffffe0020000000 top 0x100044000 \
              memSize 0x1ffb38000 slide 0x19018000",
         ]
@@ -579,7 +587,7 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "3f14bf520f2be089c08f2e25f2f75ec102ca3c49635f0fc096b5bec0422b0203d5fc356b08560698188c5de160e76dea"
+        "934119d690f76bf68ad19b2e317203032a5771fb0b99dbbeaff32aaabfec8f5de1b48fd9c3ea9f9f694a5deed51540dc"
     );
     assert_eq!(
         log,
@@ -587,6 +595,7 @@ fn installed_boot_with_kexts_writes_the_same_bytes() {
             "NVRAM bank 1 of 2, generation 7",
             "kernel collection: 1 entries, 0x14000 bytes at 0x100100000",
             "0 PAC spins made nops",
+            "PAC keys set at the reset vector, 0x100104000",
             "AuxKC: 98304 bytes, 2 kext(s), 8 fixups, \
              BootKCID <data>WlpaWlpaWlpaWlpaWlpaWg==</data>",
             "AuxKC: kext org.example.synthetic.one at 0x4000 (slid 0xfffffe00200e8000), \
@@ -657,7 +666,7 @@ fn restore_boot_writes_the_same_bytes() {
     .unwrap();
     assert_eq!(
         digest(&mut ram, &h),
-        "b567933cc21119eabd2c255959bb1b1dbee745c394d8803b45dadaa1fa6be346965e5e5c74c5594df670d21da9882206"
+        "59362bd6857d81364020e4daf9febec5b8b293256c375925420175d6561443512994d9747214423e6cfce9f672f5da4a"
     );
     assert_eq!(
         log,
@@ -665,11 +674,59 @@ fn restore_boot_writes_the_same_bytes() {
             "restore NVRAM: bank 1 of 2, generation 7",
             "restore kernel collection: 1 entries, 0x14000 bytes at 0x100dd8000",
             "0 PAC spins made nops",
+            "PAC keys set at the reset vector, 0x100ddc000",
             "ramdisk 0x10000 bytes at 0x100e00000, trust cache at 0x100dd4000",
             "physBase 0x100000000 virtBase 0xfffffe0022000000 top 0x100e10000 \
              memSize 0x1ffb38000 slide 0x1bdd4000",
         ]
     );
+}
+
+/// Both boots leave the keys the firmware sets on the boot CPU, as
+/// [`boot::pac_keys`] derives them, at the kernel's reset vector, and stop
+/// at a kernel whose vector they don't know.
+#[test]
+fn both_boots_set_the_keys_at_the_reset_vector() {
+    let (mut o, mut r) = (Objects::new(), RestoreObjects::new());
+    let m = machine();
+    let seed = [3; 48];
+    let run = |o: &Objects, r: &RestoreObjects, restore: bool| {
+        let mut ram = Ram::new(&m);
+        let mut log = |_: fmt::Arguments<'_>| {};
+        let done = if restore {
+            boot::prepare_restore(&m, &r.input(o), &o.nvram, &mut ram, LIMIT, &seed, &mut log)
+        } else {
+            boot::prepare(
+                &m,
+                &o.files(),
+                &Config::default(),
+                &mut ram,
+                LIMIT,
+                &seed,
+                &mut log,
+            )
+        };
+        // The instructions take the first 72 bytes of the entry's page.
+        done.map(|h| ram.bytes((h.entry & !0xfff) + 72, 80).unwrap().to_vec())
+    };
+    let keys: Vec<u8> = boot::pac_keys(&seed)
+        .iter()
+        .flat_map(|k| k.to_le_bytes())
+        .collect();
+    for restore in [false, true] {
+        assert_eq!(run(&o, &r, restore).unwrap(), keys);
+    }
+    let mut kc = kernel_collection();
+    kc[0x4004..0x4008].fill(0);
+    o.kernel = im4p(b"krnl", &kc);
+    r.kernelcache = im4p(b"krnl", &kc);
+    for restore in [false, true] {
+        assert_eq!(
+            run(&o, &r, restore).unwrap_err().to_string(),
+            "the page of the kernel's entry point, 0xfffffe0007008480, doesn't start with the \
+             reset vector that sets the other CPUs' pointer authentication keys"
+        );
+    }
 }
 
 /// Both boots check that the kernel collection ends below the limit before

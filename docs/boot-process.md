@@ -22,12 +22,13 @@ what each one took to find.
 8. [NVRAM and the clock](#nvram-and-the-clock)
 9. [The memory layout](#the-memory-layout)
 10. [The PAC nop pass](#the-pac-nop-pass)
-11. [The configuration's patches](#the-configurations-patches)
-12. [Placing the kexts](#placing-the-kexts)
-13. [Redirects](#redirects)
-14. [The device tree](#the-device-tree)
-15. [The boot arguments](#the-boot-arguments)
-16. [Entering the kernel](#entering-the-kernel)
+11. [The other CPUs' keys](#the-other-cpus-keys)
+12. [The configuration's patches](#the-configurations-patches)
+13. [Placing the kexts](#placing-the-kexts)
+14. [Redirects](#redirects)
+15. [The device tree](#the-device-tree)
+16. [The boot arguments](#the-boot-arguments)
+17. [Entering the kernel](#entering-the-kernel)
 
 [The log](#the-log) covers what Ambrosia prints throughout.
 
@@ -191,9 +192,9 @@ on for the guest's life. Once it has read the boot objects, Ambrosia
 derives five 128-bit keys, IA, IB, DA, DB and GA, from the boot's seed
 ([randomness](#the-memory-layout)) with SHA-384, so each key differs and
 they change from boot to boot. It writes them on the boot CPU before it
-lays out the kernel ([`keys.rs`](../crates/firmware/src/keys.rs)). The VMM
-starts the other CPUs on the same keys
-([the machine](machine.md#secondary-cpus-on-the-boot-cpus-keys)).
+lays out the kernel ([`keys.rs`](../crates/firmware/src/keys.rs)). Each
+other CPU sets the same keys as it starts
+([the other CPUs' keys](#the-other-cpus-keys)).
 
 ## Unpacking them
 
@@ -345,6 +346,31 @@ ambrosia: 19 PAC spins made nops
 
 The kernel then runs on the keys Ambrosia set, shared by the kernel and
 every process, with no per-process B keys and no EL0 diversifier.
+
+## The other CPUs' keys
+
+The kernel starts each other CPU with PSCI's `CPU_ON`, which leaves the
+key registers as the CPU's reset did. A CPU without the boot CPU's keys
+faults on the first pointer it authenticates that the boot CPU signed, and
+the guest panics or hangs. So Ambrosia has the kernel's reset vector, where
+`CPU_ON` starts each of them, set the keys before anything else
+(`set_keys_at_reset` in [`pac.rs`](../crates/ambrosia/src/pac.rs)).
+
+The vector starts the 4 KiB page the kernel's entry point is in. Its first
+instruction branches to the reset code, past the exception vectors that
+start at +0x200, and `nop`s fill the rest up to them. Ambrosia writes
+instructions that load the five keys and set them, then the same branch,
+then the keys themselves, 152 bytes in all. The reset code uses nothing
+the CPU was started with, so the registers this changes don't matter to it.
+A page that doesn't start with that branch and those `nop`s stops the boot
+with a line that says so.
+
+```text
+ambrosia: PAC keys set at the reset vector, 0x103920000
+```
+
+On a VMM that starts each CPU on the caller's keys this changes nothing:
+the keys are the same.
 
 ## The configuration's patches
 

@@ -17,9 +17,7 @@ starts.
   - avp-rtc is at 0x30240000, since Ambrosia reads its ID register, and an
     access to a device the machine lacks is an external abort under TCG;
   - an unimplemented device covers the DMA config doorbell at 0x004ffff8,
-    which macOS writes as it starts;
-  - each secondary CPU starts on the boot CPU's pointer authentication
-    keys.
+    which macOS writes as it starts.
 - The image, `target/ambrosia.bin`. The build is reproducible, so an image
   built on the Mac or on the TCG host is the same file.
 - A guest installed on a Mac ([installing a guest](install-a-guest.md)),

@@ -11,9 +11,8 @@ so the host keeps System Integrity Protection on.
 - A QEMU built for `aarch64-softmmu` with HVF, which is built in by default
   on macOS, and a crypto library such as gnutls, whose `vmapple` machine
   gives what [the machine](../machine.md#what-the-machine-must-give) lists.
-  Under HVF two of those matter most: QEMU must start each secondary CPU on
-  the boot CPU's pointer authentication keys, and it must decode the MMIO
-  accesses macOS makes without a syndrome.
+  Under HVF one of those matters most: QEMU must decode the MMIO accesses
+  macOS makes without a syndrome.
 - The image, `target/ambrosia.bin` from `make`.
 - An installed guest and its ECID
   ([installing a guest](install-a-guest.md)).

@@ -41,8 +41,8 @@ unpacked it.
 
 The restore kernelcache and device tree are the installed system's own
 images, so the restore boot reuses the kernel-collection load, the
-pointer-authentication spins and the device-tree trimming of an installed
-boot.
+pointer-authentication spins, the other CPUs' keys and the device-tree
+trimming of an installed boot.
 
 Building a restore bundle from an IPSW, and driving the restore protocol over
 the machine's [USB device controller](machine.md#a-usb-device-controller-for-a-restore-boot),

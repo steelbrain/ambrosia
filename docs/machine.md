@@ -156,16 +156,6 @@ boot with SME. So the machine turns SME off by default for `max`, and
 `-cpu max,sme=on` turns it back on. Under HVF the CPU has whatever SME the
 host gives, and an M1, M2 or M3 gives none.
 
-### Secondary CPUs on the boot CPU's keys
-
-XNU on `vmapple` never writes the pointer authentication key registers, so
-the kernel and every process run on the keys the firmware left on the boot
-CPU. The kernel starts the other CPUs itself, through PSCI `CPU_ON`, which
-the VMM handles, not the firmware. A CPU started on zero keys panics on its
-first authenticated return, whose pointer the boot CPU signed. So the VMM
-starts each `CPU_ON` target on the keys of the CPU that started it, under
-HVF and TCG.
-
 ### MMIO accesses without a syndrome, under HVF
 
 macOS 13 and later access device registers with load and store pairs,
@@ -203,6 +193,10 @@ installed system the same.
 
 ### The rest
 
+- **PSCI**, called with `hvc #0`. The kernel starts the other CPUs with
+  `CPU_ON`. The VMM needs to do nothing about their pointer authentication
+  keys, which each sets as it starts
+  ([the boot process](boot-process.md#the-other-cpus-keys)).
 - **The GICv2m** sets bit 31 of `V2M_MSI_TYPER`, as macOS expects. From
   14.6.1 on, macOS has a PCIe MSI controller that uses it; 13.6 has none,
   so a PCIe device on 13.6 gets no message-signalled interrupt.

@@ -272,10 +272,18 @@ seed, which hashes the machine's random value with the virtual counter, so
 they also change between boots of one QEMU process
 ([`keys.rs`](../../crates/firmware/src/keys.rs)).
 
-The kernel starts the other CPUs through PSCI `CPU_ON`, which the VMM
-handles, not the firmware. So the VMM must start each one on the keys of
-the CPU that started it; a CPU on zero keys panics on its first
-authenticated return.
+The kernel starts the other CPUs through PSCI `CPU_ON`, at its reset
+vector, and doesn't set their keys either. A CPU on other keys than the
+boot CPU's faults on the first pointer it authenticates that the boot CPU
+signed: a 27.3 guest then hangs as launchd starts. A VMM can start each one
+on the keys of the CPU that started it, but PSCI promises no such thing,
+and neither KVM nor stock QEMU does it. So Ambrosia writes code that sets
+the keys into the vector itself. XNU puts the vector at the start of the
+page its entry point is in, so that a booter can find it, and its first
+instruction branches over `nop`s that only keep the exception vectors after
+it in place ([`pac.rs`](../../crates/ambrosia/src/pac.rs)). The kernels of
+13.6 to 27.2 have the same vector, and none of them reads a register the
+CPU was started with.
 
 ## Entering the kernel
 

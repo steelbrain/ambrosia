@@ -1,7 +1,7 @@
 //! The pointer authentication keys. XNU on vmapple never sets them, so the
-//! kernel and every process run on the keys the firmware leaves, and the VMM
-//! starts each secondary CPU on the keys of the CPU that starts it
-//! (docs/boot-process.md, "The pointer authentication keys").
+//! kernel and every process run on the keys the firmware leaves. This sets
+//! them on the boot CPU; the kernel's reset vector sets the same ones on each
+//! other CPU (docs/boot-process.md, "The pointer authentication keys").
 
 use core::arch::asm;
 

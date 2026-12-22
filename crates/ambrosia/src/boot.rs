@@ -159,6 +159,9 @@ pub enum Error {
     Vtdisc(crate::vtdisc::Error),
     /// RAM starts at this address, which is not on a 32 MiB boundary.
     RamBase(u64),
+    /// The page of the kernel's entry point, at this link address, doesn't
+    /// start with the reset vector Ambrosia knows.
+    ResetVector(u64),
 }
 
 impl fmt::Display for Error {
@@ -212,6 +215,11 @@ impl fmt::Display for Error {
                 f,
                 "RAM starts at {at:#x}, which is not on a 32 MiB boundary, so its first 32 MiB \
                  are not one of the blocks the kernel maps itself in"
+            ),
+            Error::ResetVector(entry) => write!(
+                f,
+                "the page of the kernel's entry point, {entry:#x}, doesn't start with the \
+                 reset vector that sets the other CPUs' pointer authentication keys"
             ),
         }
     }
@@ -585,6 +593,35 @@ fn pac_pass(
         spins += pac::skip_spins(segment_bytes(kc, c.lo, s, None)?);
     }
     log(format_args!("{spins} PAC spins made nops"));
+    Ok(())
+}
+
+/// Makes every CPU the kernel starts set the keys `keys` first, at the
+/// kernel's reset vector, and logs the vector's physical address. The kernel
+/// gives PSCI that address for each other CPU, and a CPU started without the
+/// boot CPU's keys faults on the first pointer the boot CPU signed.
+fn reset_keys(
+    kc: &mut [u8],
+    c: &Collection,
+    h: &Header,
+    keys: &[u64; 10],
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<(), Error> {
+    let entry = h.entry.ok_or(Error::Kernel(macho::Error::NoEntry))?;
+    let at = (entry & !(pac::RESET_PAGE as u64 - 1))
+        .checked_sub(c.lo)
+        .ok_or(Error::ResetVector(entry))?;
+    let set = usize::try_from(at)
+        .ok()
+        .and_then(|at| kc.get_mut(at..at.checked_add(pac::RESET_PAGE)?))
+        .is_some_and(|page| pac::set_keys_at_reset(page, keys));
+    if !set {
+        return Err(Error::ResetVector(entry));
+    }
+    log(format_args!(
+        "PAC keys set at the reset vector, {:#x}",
+        c.at + at
+    ));
     Ok(())
 }
 
@@ -966,6 +1003,7 @@ pub fn prepare(
     }
 
     pac_pass(kc, &c, &h, log)?;
+    reset_keys(kc, &c, &h, &pac_keys(seed), log)?;
 
     // The configuration's patches, each over the segments of the entry it
     // names, but the __LINKEDIT they all share.
@@ -1216,9 +1254,10 @@ pub fn prepare_restore(
         log,
     )?;
 
-    // The PAC spins are in the collection's executable segments, as the
-    // installed system's are.
+    // The PAC spins are in the collection's executable segments, and the
+    // other CPUs start at its reset vector, as in the installed system's.
     pac_pass(kc, &c, &h, log)?;
+    reset_keys(kc, &c, &h, &pac_keys(seed), log)?;
     let parts = Parts::new(&c, &h)?;
     let dt_at = sepfw_at + PAGE;
 

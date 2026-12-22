@@ -147,9 +147,10 @@ memory with an identity map as it starts (`mmu.rs`).
 
 **XNU on `vmapple` never sets its own keys.** The keys the firmware leaves
 are the kernel's and every process's for the guest's life. The kernel
-starts the other CPUs through PSCI, which the VMM handles, so the VMM must
-start each one on the boot CPU's keys, or it panics on its first
-authenticated return (`keys.rs`).
+starts the other CPUs through PSCI and sets no keys on them either, so the
+guest panics or hangs unless something has given each of them the boot
+CPU's keys. The kernel's reset vector does it, with code Ambrosia
+writes into its padding (`set_keys_at_reset` in `pac.rs`).
 
 **From macOS 14 the kernel spins on a refused PAC hypercall.** A
 `vmapple` kernel asks the hypervisor to manage its keys with `hvc #0`.
