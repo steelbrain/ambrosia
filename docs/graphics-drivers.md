@@ -2,8 +2,9 @@
 
 Ambrosia has no display driver of its own. A graphics driver module, named
 by the configuration, sets up one display device and gives Ambrosia a
-framebuffer, with the number of displays the device drives. Ambrosia draws its log there as an early console, then hands
-the framebuffer to the kernel, whose console goes on drawing there. On an
+framebuffer, with the number of displays the device drives. Ambrosia draws
+the boot logo there, or its log when a boot stops, then hands the
+framebuffer to the kernel, whose console goes on drawing there. On an
 x86-64 PC a device's option ROM does the same through UEFI GOP.
 
 This page is the interface for module authors.
@@ -250,10 +251,10 @@ It must:
 The kernel takes a framebuffer outside RAM, in a PCI BAR. It draws its
 progress bar there, centred near the bottom, and advances it as the boot
 goes on. It draws no Apple logo and doesn't clear the screen: on a Mac the
-logo is iBoot's. So as the last thing before the kernel, Ambrosia clears
-its log off the screen and draws the logo in the middle, from the guest's
-own disk ([the boot logo](boot-process.md#the-boot-logo)). With the boot argument `-v` the screen is the same: the
-progress bar and no text.
+logo is iBoot's. So as the last thing before the kernel, Ambrosia draws the
+logo in the middle, from the guest's own disk
+([the boot logo](boot-process.md#the-boot-logo)). With the boot argument
+`-v` the screen is the same: the progress bar and no text.
 
 ## Where the BARs go
 
@@ -340,8 +341,7 @@ ambrosia: physBase 0x100000000 virtBase 0xfffffe0022000000 top 0x10524c000 memSi
 ambrosia: entering the kernel at 0x103304480
 ```
 
-The screen shows the log from the early console's first line to the
-kernel's entry, then the logo in its place, with the kernel's progress bar
-beneath it. The guest
-answers SSH about as soon as a plain guest does. macOS has no driver for
-`bochs-display`, so the kernel's console is all the screen ever shows.
+The screen is black until the kernel's entry, then shows the logo, with the
+kernel's progress bar beneath it. The guest answers SSH about as soon as a
+plain guest does. macOS has no driver for `bochs-display`, so the kernel's
+console is all the screen ever shows.

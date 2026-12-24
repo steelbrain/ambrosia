@@ -656,16 +656,18 @@ Preboot volume, for the login window an Intel Mac's firmware shows:
 [`logo.rs`](../crates/ambrosia/src/logo.rs) reads. A screen of 1600 rows or
 more gets the larger of its two sizes.
 
-The logo takes the log's place on the screen after the log's last line, so
-an error that stops the boot stays there to read. Without the file, or with
-one Ambrosia can't read, the boot goes on with the log on the screen, and a
-line says `no boot logo: ...`.
+The screen stays black until the logo, which is drawn after the log's last
+line. Ambrosia keeps the log meanwhile, and draws it where an error stops
+the boot, so that it can be read there. Without the file, or with one
+Ambrosia can't read, the log is drawn as Ambrosia enters the kernel, and a
+line of it says `no boot logo: ...`. The serial port has each line at once.
 
 ## The log
 
 Every line goes to the machine's UART, a PL011 at 0x20010000, starting
 with `ambrosia: `, and to the early console once a driver module has given
-one ([`uart.rs`](../crates/firmware/src/uart.rs)). The kernel prints
+one ([`uart.rs`](../crates/firmware/src/uart.rs)), which draws it when the
+boot stops or has [no logo](#the-boot-logo). The kernel prints
 nothing to the UART unless its boot arguments ask, with `serial=3`.
 
 An error stops the boot with a line that says what failed

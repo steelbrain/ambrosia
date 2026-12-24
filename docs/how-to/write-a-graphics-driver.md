@@ -134,7 +134,9 @@ ambrosia: graphics driver Drivers/my-display.elf: <size> bytes at <base>
 ambrosia: Ambrosia 0.1.4: early console, 1024x768 at 0x50000000
 ```
 
-With `-display none`, QMP's `screendump` shows the screen.
+The screen stays black until Ambrosia enters the kernel, then shows the
+[boot logo](../boot-process.md#the-boot-logo), or the log where the guest's
+disk has none. With `-display none`, QMP's `screendump` shows the screen.
 
 ## When it goes wrong
 
@@ -150,7 +152,8 @@ With `-display none`, QMP's `screendump` shows the screen.
 - An `exception` line: the module faulted. `ELR` less the base in the
   `graphics driver ... bytes at <base>` line is the address in the module's
   own ELF ([reading an exception](../../crates/firmware/README.md#reading-an-exception)).
-- The log has the early console's line, but the screen stays black: QEMU
+- The log has the early console's line and the kernel's entry, but the
+  screen stays black: QEMU
   never maps a 32-bit BAR that reaches 0xffffffff, so the console's writes
   go nowhere, and the kernel later moves the BAR while its console draws at
   the old address

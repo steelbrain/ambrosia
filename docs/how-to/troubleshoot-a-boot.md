@@ -2,7 +2,8 @@
 
 Ambrosia logs each step of the boot to the machine's UART.
 `scripts/run-guest.sh` prints it to the terminal, or writes it to a file
-with `-s FILE`. This page explains what a normal log says, each error that
+with `-s FILE`. On a guest with a display the screen shows the log too, once
+the boot stops. This page explains what a normal log says, each error that
 stops the boot, and what to look at when a guest doesn't come up.
 
 ## A normal boot

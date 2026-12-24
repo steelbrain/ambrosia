@@ -8,8 +8,9 @@ release's image is published with the release.
 ## Unreleased
 
 - A guest with a display boots with the Apple logo on the screen, as a Mac
-  does, in place of Ambrosia's log. The picture is macOS's own, from the
-  guest's Preboot volume; without one the log stays, and gains the line
+  does. Ambrosia's log is no longer drawn before it: a boot that stops, or
+  finds no logo, draws the log so far. The picture is macOS's own, from the
+  guest's Preboot volume; without one the log gains the line
   `no boot logo: ...`
   ([docs/boot-process.md](docs/boot-process.md#the-boot-logo)).
 - `CsrActiveConfig` in `config.plist` gives the guest its SIP flags, the

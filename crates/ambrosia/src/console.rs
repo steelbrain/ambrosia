@@ -12,10 +12,16 @@
 //! each line. A line too long for the screen wraps, and at the bottom the
 //! console carries on from the top. Each row it moves to is cleared with
 //! the row after it, so the newest line is followed by a blank one.
+//!
+//! The console starts by keeping the log and drawing none of it, since a
+//! boot that goes well shows the boot logo ([`Console::show`]) and no text.
+//! [`Console::draw_log`] draws what was kept, and each line after it as it
+//! comes: for a boot that stops, or one without a logo.
 
 use crate::graphics::Framebuffer;
 use crate::logo::Logo;
-use core::fmt;
+use alloc::string::String;
+use core::fmt::{self, Write};
 use font8x8::legacy::BASIC_LEGACY;
 
 /// Where the console draws: the framebuffer's pixels, each set by its index
@@ -30,6 +36,9 @@ const SCALE: usize = 2;
 const CELL: usize = 8 * SCALE;
 const FOREGROUND: u32 = 0x00c0_c0c0;
 const BACKGROUND: u32 = 0;
+/// The bytes of log the console keeps before it draws any. A longer log is
+/// drawn as it passes this.
+const KEPT: usize = 16 << 10;
 
 /// Why a module's framebuffer can't be drawn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,11 +134,13 @@ pub struct Console<P> {
     rows: usize,
     col: usize,
     row: usize,
+    /// The log so far, while none of it is drawn.
+    kept: Option<String>,
 }
 
 impl<P: Pixels> Console<P> {
     /// A console on `fb`, which [`check`] passed, drawn through `pixels`. It
-    /// clears the screen.
+    /// clears the screen, and keeps the log until [`Self::draw_log`].
     pub fn new(pixels: P, fb: &Framebuffer) -> Self {
         let (width, height) = (fb.width as usize, fb.height as usize);
         let mut c = Console {
@@ -141,6 +152,7 @@ impl<P: Pixels> Console<P> {
             rows: height / CELL,
             col: 0,
             row: 0,
+            kept: Some(String::with_capacity(KEPT)),
         };
         for y in 0..height {
             c.fill(y, BACKGROUND);
@@ -148,8 +160,15 @@ impl<P: Pixels> Console<P> {
         c
     }
 
+    /// Draws the log kept so far, and from now on each line as it comes.
+    pub fn draw_log(&mut self) {
+        if let Some(log) = self.kept.take() {
+            let _ = self.write_str(&log);
+        }
+    }
+
     /// Clears the screen and draws `logo` in its middle, where iBoot has it.
-    /// One larger than the screen is not drawn.
+    /// One larger than the screen is not drawn. A log not drawn yet stays kept.
     pub fn show(&mut self, logo: &Logo) {
         for y in 0..self.height {
             self.fill(y, BACKGROUND);
@@ -211,6 +230,13 @@ impl<P: Pixels> Console<P> {
 
 impl<P: Pixels> fmt::Write for Console<P> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
+        if let Some(log) = &mut self.kept {
+            if log.len() + s.len() <= KEPT {
+                log.push_str(s);
+                return Ok(());
+            }
+            self.draw_log();
+        }
         for ch in s.chars() {
             match ch {
                 '\n' => self.newline(),
@@ -226,7 +252,6 @@ impl<P: Pixels> fmt::Write for Console<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::fmt::Write;
 
     struct Screen(Vec<u32>);
 
@@ -275,6 +300,7 @@ mod tests {
     #[test]
     fn draws_and_wraps() {
         let mut c = Console::new(Screen(vec![PADDING; 72 * 48]), &FB);
+        c.draw_log();
         write!(c, "Ab\u{e9}\t").unwrap();
         let s = &c.pixels;
         assert_eq!(cell(s, 0, 0), glyph(b'A'));
@@ -317,11 +343,37 @@ mod tests {
             };
             assert_eq!(at(&c.pixels, x, y), want, "{x}, {y}");
         }
-        // The log after it, an exception's, starts at the top.
+        // The log of a boot that stops after it is drawn whole: the screen's
+        // twelve letters, then the next one, back at the top.
         write!(c, "x").unwrap();
+        c.draw_log();
         assert_eq!(cell(&c.pixels, 0, 0), glyph(b'x'));
         c.show(&logo(65, 1));
         assert!((0..64).all(|x| at(&c.pixels, x, 24) == BACKGROUND));
+    }
+
+    #[test]
+    fn keeps_the_log_off_the_screen_until_it_is_asked_for() {
+        let mut c = Console::new(Screen(vec![PADDING; 72 * 48]), &FB);
+        let dark = |s: &Screen| (0..48).all(|y| (0..64).all(|x| at(s, x, y) == BACKGROUND));
+        write!(c, "ab\nc").unwrap();
+        assert!(dark(&c.pixels));
+        // A boot that stops draws the lines so far, and the later ones.
+        c.draw_log();
+        assert_eq!(cell(&c.pixels, 1, 0), glyph(b'b'));
+        write!(c, "d").unwrap();
+        assert_eq!(cell(&c.pixels, 0, 1), glyph(b'c'));
+        assert_eq!(cell(&c.pixels, 1, 1), glyph(b'd'));
+        // So does a log too long to keep, and none of it is lost.
+        let mut c = Console::new(Screen(vec![PADDING; 72 * 48]), &FB);
+        for _ in 0..KEPT / 3 {
+            write!(c, "ef\n").unwrap();
+        }
+        assert!(dark(&c.pixels));
+        write!(c, "gh").unwrap();
+        let row = KEPT / 3 % 3;
+        assert_eq!(cell(&c.pixels, 0, row), glyph(b'g'));
+        assert_eq!(cell(&c.pixels, 0, (row + 2) % 3), glyph(b'e'));
     }
 
     #[test]

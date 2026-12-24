@@ -1,6 +1,6 @@
 //! The early console: once a graphics driver module has given a
-//! framebuffer, the log is drawn on it as well as sent to the UART
-//! (`ambrosia::console`).
+//! framebuffer, the log goes to it as well as to the UART. It is drawn once
+//! the boot stops or has no logo to show (`ambrosia::console`).
 
 use ambrosia::console::{Console, Pixels};
 use ambrosia::graphics::Framebuffer;
@@ -55,7 +55,17 @@ pub fn show(logo: &Logo) {
     }
 }
 
-/// Draws log text, if the console is up.
+/// Draws the log so far, and from now on each line as it comes, if the
+/// console is up.
+pub fn draw_log() {
+    // SAFETY: one CPU, and nothing `draw_log` calls logs, so this is the
+    // only reference to the console while it lives.
+    if let Some(c) = unsafe { &mut *SCREEN.0.get() } {
+        c.draw_log();
+    }
+}
+
+/// Gives log text to the console, if it is up.
 pub fn print(args: fmt::Arguments<'_>) {
     // The console is taken out while it draws, so a line logged meanwhile,
     // by an exception or a panic in the drawing, goes only to the UART.

@@ -302,8 +302,8 @@ extern "C" fn main() -> ! {
             halt()
         }
     };
-    // The logo takes the log's place on the screen last of all, so that an
-    // error that stops the boot stays there to read.
+    // The logo comes on the screen last of all. An error that stops the boot
+    // before then draws the log (`halt`), and so does a boot without a logo.
     let logo = match (&framebuffer, &found.logo) {
         (None, _) => None,
         (Some(_), None) => {
@@ -347,8 +347,9 @@ extern "C" fn main() -> ! {
     let (start, high) = HEAP.used();
     mmu::clean(start as u64, (high - start) as u64);
     log!("entering the kernel at {:#x}", handoff.entry);
-    if let Some(logo) = &logo {
-        screen::show(logo);
+    match &logo {
+        Some(logo) => screen::show(logo),
+        None => screen::draw_log(),
     }
     // SAFETY: the kernel is placed and its memory clean; this never returns.
     unsafe { enter_kernel(handoff.entry, handoff.boot_args) }
@@ -445,7 +446,9 @@ fn ram_answers(at: u64) -> bool {
     }
 }
 
+/// Ends a boot that can't go on, with the log on the screen to read.
 fn halt() -> ! {
+    screen::draw_log();
     loop {
         // SAFETY: waits for an interrupt, which never comes.
         unsafe { asm!("wfi") };
