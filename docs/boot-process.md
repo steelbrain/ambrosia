@@ -455,6 +455,7 @@ firmware gives.
 - the security state of a Full Security boot, such as `secure-boot`,
   `effective-security-mode-ap` and `effective-production-status-ap` set to
   1, and the other fixed values iBoot writes;
+- `display-scale`, the scale the boot arguments' `Video` has;
 - `chip-id` and `board-id`, the machine's, 0xfe00 and 0x20, which the
   firmware gives; `unique-chip-id`, the ECID; and `unique-device-id`. The
   boot manifest's `CHIP` and `BORD` must be the same, since Apple
@@ -579,8 +580,8 @@ line, past its NUL, so they stay zero.
 and `v_depth`. Bits 16 to 23 of `v_depth` hold the scale less 1. Without a
 graphics driver module it gives iBoot's framebuffer in RAM: 640 by 1136,
 2560 bytes a row, depth 32 at scale 2. Nothing shows that framebuffer. With
-a module it gives the module's framebuffer, at depth 32 and scale 1, and
-the kernel's console draws there.
+a module it gives the module's framebuffer, at depth 32, and at scale 2
+from 1600 rows on and scale 1 below. The kernel's console draws there.
 
 ## Entering the kernel
 
@@ -654,7 +655,12 @@ Mac. Ambrosia carries no picture. macOS keeps one in the main container's
 Preboot volume, for the login window an Intel Mac's firmware shows:
 `/G/usr/standalone/i386/EfiLoginUI/appleLogo.efires`, a file of PNGs, which
 [`logo.rs`](../crates/ambrosia/src/logo.rs) reads. A screen of 1600 rows or
-more gets the larger of its two sizes.
+more gets the larger of its two sizes, which is scale 2.
+
+The kernel's progress bar and WindowServer's first picture, the logo and
+the bar again, go by the same scale: the kernel reads it in the boot
+arguments' `v_depth`, and WindowServer in `/chosen`'s `display-scale`. So
+the three pictures are of one size.
 
 The screen stays black until the logo, which is drawn after the log's last
 line. Ambrosia keeps the log meanwhile, and draws it where an error stops

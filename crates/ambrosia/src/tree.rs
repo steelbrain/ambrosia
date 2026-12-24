@@ -659,6 +659,10 @@ fn chosen(
     for &(name, v) in CHOSEN_U32 {
         c.set_u32(name, v);
     }
+    // `CHOSEN_U32` has the scale of iBoot's framebuffer.
+    if let Some(fb) = &m.display {
+        c.set_u32("display-scale", fb.scale());
+    }
     for &(name, [a, b]) in CHOSEN_U32_PAIRS {
         let mut v = [0u8; 8];
         v[..4].copy_from_slice(&a.to_le_bytes());

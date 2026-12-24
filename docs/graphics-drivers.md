@@ -244,7 +244,8 @@ It must:
   the top, clearing each row it moves to and the one after.
 - The kernel gets the framebuffer in the boot arguments' `Video` fields:
   `v_baseAddr` the base, `v_display` 1, `v_rowBytes` the stride, `v_width`
-  and `v_height`, and `v_depth` 32, which is scale 1.
+  and `v_height`, and `v_depth` 32, with the scale less 1 in bits 16 to 23:
+  scale 2 from 1600 rows on, and scale 1 below.
 
 ## What the kernel draws
 

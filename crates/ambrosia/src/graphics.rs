@@ -110,6 +110,13 @@ impl Framebuffer {
     pub fn display_count(&self) -> u32 {
         self.displays.max(1)
     }
+
+    /// How many of its pixels each way the boot's pictures give one of
+    /// theirs, 2 from 1600 rows on. The logo, the kernel's progress bar and
+    /// WindowServer's first picture, which shows both again, all go by it.
+    pub fn scale(&self) -> u32 {
+        if self.height >= 1600 { 2 } else { 1 }
+    }
 }
 
 /// The module's entry point, its ELF header's `e_entry`. It returns 0 when

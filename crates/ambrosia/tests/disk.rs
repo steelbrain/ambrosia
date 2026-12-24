@@ -254,8 +254,8 @@ fn boot_logo() {
     };
     let found = files::read_all(&mut open(&image), &mut open(&aux), &mut |_| {}).unwrap();
     let file = found.logo.expect("a boot logo in the Preboot volume");
-    for rows in [1080, 2160] {
-        let logo = Logo::read(&file, rows).unwrap();
+    for scale in [1, 2] {
+        let logo = Logo::read(&file, scale).unwrap();
         println!("a boot logo of {} by {}", logo.width, logo.height);
         assert!(logo.white.contains(&0) && logo.white.contains(&255));
     }

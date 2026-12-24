@@ -17,8 +17,6 @@ use alloc::vec::Vec;
 /// The logo's file, under the install's directory in the Preboot volume.
 pub const PATH: &str = "usr/standalone/i386/EfiLoginUI/appleLogo.efires";
 
-/// From this many rows on a screen takes the larger logo.
-const LARGE_FROM: u32 = 1600;
 /// The most pixels a side a logo may have. The file's are 84 by 103 and 168
 /// by 206; this only bounds a corrupt header's, which sizes a buffer.
 const MAX_SIDE: usize = 1024;
@@ -35,9 +33,9 @@ pub struct Logo {
 }
 
 impl Logo {
-    /// The logo in `file`, [`PATH`]'s bytes, for a screen of `rows` rows.
-    pub fn read(file: &[u8], rows: u32) -> Result<Logo, &'static str> {
-        let name: &[u8] = if rows >= LARGE_FROM {
+    /// The logo in `file`, [`PATH`]'s bytes, at `scale`, 1 or 2.
+    pub fn read(file: &[u8], scale: u32) -> Result<Logo, &'static str> {
+        let name: &[u8] = if scale > 1 {
             b"appleLogo_apple@2x.png"
         } else {
             b"appleLogo_apple.png"
@@ -225,23 +223,23 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_picture_of_the_screen_s_size() {
+    fn takes_the_picture_of_the_scale() {
         let file = resources(&[
             ("appleLogo_apple_gray.png", picture(1, &[row(0, &[1])])),
             ("appleLogo_apple.png", picture(1, &[row(0, &[2])])),
             ("appleLogo_apple@2x.png", picture(1, &[row(0, &[3])])),
         ]);
-        assert_eq!(Logo::read(&file, 1599).unwrap().white, [2]);
-        assert_eq!(Logo::read(&file, 1600).unwrap().white, [3]);
+        assert_eq!(Logo::read(&file, 1).unwrap().white, [2]);
+        assert_eq!(Logo::read(&file, 2).unwrap().white, [3]);
     }
 
     #[test]
     fn a_bad_file_is_an_error_and_no_panic() {
         let good = resources(&[("appleLogo_apple.png", picture(1, &[row(0, &[7])]))]);
         for len in 0..good.len() {
-            assert!(Logo::read(&good[..len], 0).is_err(), "cut at {len}");
+            assert!(Logo::read(&good[..len], 1).is_err(), "cut at {len}");
         }
-        assert!(Logo::read(&good, 1600).is_err(), "no large one");
+        assert!(Logo::read(&good, 2).is_err(), "no large one");
         for (rows, width) in [
             (vec![row(5, &[7])], 1),
             (vec![row(0, &[7])], 2),

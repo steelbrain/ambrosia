@@ -9,6 +9,7 @@ use crate::adt::{Node, Property};
 use crate::boot::{self, Files, Handoff, Memory};
 use crate::config::{Config, Kext};
 use crate::der;
+use crate::graphics::Framebuffer;
 use crate::restore::Input;
 use crate::sha384::Sha384;
 use crate::tree::Machine;
@@ -726,6 +727,45 @@ fn both_boots_set_the_keys_at_the_reset_vector() {
             "the page of the kernel's entry point, 0xfffffe0007008480, doesn't start with the \
              reset vector that sets the other CPUs' pointer authentication keys"
         );
+    }
+}
+
+/// The kernel takes the display's scale from the boot arguments, less 1 in
+/// bits 16 to 23 of `v_depth`, and WindowServer from the tree. The two are
+/// the same.
+#[test]
+fn the_kernel_and_windowserver_get_one_display_scale() {
+    let o = Objects::new();
+    for (height, scale) in [(1080, 1), (2160, 2)] {
+        let m = Machine {
+            display: Some(Framebuffer {
+                base: 0x8040_0000,
+                width: 1920,
+                height,
+                stride: 7680,
+                displays: 1,
+            }),
+            ..machine()
+        };
+        let mut ram = Ram::new(&m);
+        let h = boot::prepare(
+            &m,
+            &o.files(),
+            &Config::default(),
+            &mut ram,
+            LIMIT,
+            &[7; 48],
+            &mut |_| {},
+        )
+        .unwrap();
+        let args = ram.bytes(h.boot_args, 0x70).unwrap();
+        let word = |at: usize| u64::from_le_bytes(args[at..at + 8].try_into().unwrap());
+        assert_eq!((word(80) >> 16) & 0xff, u64::from(scale) - 1, "{height}");
+        let (at, len) = (word(0x60) - word(8) + word(16), word(0x68) as u32);
+        let (tree, _) = Node::parse(ram.bytes(at, len as usize).unwrap()).unwrap();
+        let chosen = tree.find("chosen").unwrap();
+        let given: &[u8] = &u32::to_le_bytes(scale);
+        assert_eq!(chosen.get("display-scale"), Some(given), "{height}");
     }
 }
 

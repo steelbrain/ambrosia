@@ -281,7 +281,7 @@ const FB_HEIGHT: u64 = 1136;
 const FB_DEPTH: u64 = 32 | (1 << 16);
 
 /// The boot arguments' video fields: the display a graphics driver module
-/// set up, at depth 32 and scale 1, or else iBoot's framebuffer at `vram_at`.
+/// set up, at depth 32 and its scale, or else iBoot's framebuffer at `vram_at`.
 fn video(display: Option<&Framebuffer>, vram_at: u64) -> Video {
     match display {
         Some(fb) => Video {
@@ -290,7 +290,7 @@ fn video(display: Option<&Framebuffer>, vram_at: u64) -> Video {
             row_bytes: u64::from(fb.stride),
             width: u64::from(fb.width),
             height: u64::from(fb.height),
-            depth: 32,
+            depth: 32 | (u64::from(fb.scale() - 1) << 16),
         },
         None => Video {
             base: vram_at,
@@ -1628,6 +1628,8 @@ mod tests {
                 depth: 32
             }
         );
+        let large = |height| video(Some(&Framebuffer { height, ..fb }), 0).depth;
+        assert_eq!((large(1599), large(1600)), (32, 0x1_0020));
         assert_eq!(
             video(None, 0x2_fdc0_0000),
             Video {

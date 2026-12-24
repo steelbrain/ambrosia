@@ -310,7 +310,7 @@ extern "C" fn main() -> ! {
             log!("no boot logo: macOS keeps none in its Preboot volume");
             None
         }
-        (Some(fb), Some(file)) => match Logo::read(file, fb.height) {
+        (Some(fb), Some(file)) => match Logo::read(file, fb.scale()) {
             Ok(logo) => Some(logo),
             Err(e) => {
                 log!("no boot logo: {e}");
