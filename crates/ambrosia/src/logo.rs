@@ -54,9 +54,13 @@ fn word(b: &[u8], at: usize) -> Option<usize> {
 /// The resource file's picture of this name.
 fn resource<'f>(file: &'f [u8], name: &[u8]) -> Option<&'f [u8]> {
     let count = word(file, 0)? >> 16;
-    let entry = file.get(4..)?.chunks_exact(72).take(count).find(|e| {
-        e[..64].starts_with(name) && e[name.len()..64].iter().all(|&b| b == 0)
-    })?;
+    let entry = file
+        .get(4..)?
+        .as_chunks::<72>()
+        .0
+        .iter()
+        .take(count)
+        .find(|e| e[..64].starts_with(name) && e[name.len()..64].iter().all(|&b| b == 0))?;
     file.get(word(entry, 64)?..)?.get(..word(entry, 68)?)
 }
 
@@ -103,7 +107,11 @@ fn png(file: &[u8]) -> Result<Logo, &'static str> {
     for line in rows.chunks_exact_mut(1 + stride) {
         let (filter, row) = line.split_at_mut(1);
         for i in 0..stride {
-            let (a, c) = if i < 4 { (0, 0) } else { (row[i - 4], above[i - 4]) };
+            let (a, c) = if i < 4 {
+                (0, 0)
+            } else {
+                (row[i - 4], above[i - 4])
+            };
             let b = above[i];
             let guess = match filter[0] {
                 0 => 0,
