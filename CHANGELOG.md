@@ -13,10 +13,8 @@ release's image is published with the release.
   guest's Preboot volume; without one the log gains the line
   `no boot logo: ...`
   ([docs/boot-process.md](docs/boot-process.md#the-boot-logo)).
-- The logo and the progress bar keep their size through the boot. The device
-  tree gave WindowServer scale 2 for every display, so on a display under
-  1600 rows its first picture had both at twice the size for a second or
-  two, and on a larger one the kernel's bar was half the size.
+- On a display of 1600 rows or more the kernel draws its progress bar at
+  scale 2, the size macOS's first picture has it in. It was half as large.
 - `CsrActiveConfig` in `config.plist` gives the guest its SIP flags, the
   number OpenCore's `csr-active-config` holds, for a guest that is to run
   with SIP off: `0x7f` turns it off. SIP stays on without the key. The log
