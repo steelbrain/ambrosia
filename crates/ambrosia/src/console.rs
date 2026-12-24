@@ -228,7 +228,7 @@ impl<P: Pixels> Console<P> {
     }
 }
 
-impl<P: Pixels> fmt::Write for Console<P> {
+impl<P: Pixels> Write for Console<P> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         if let Some(log) = &mut self.kept {
             if log.len() + s.len() <= KEPT {
@@ -367,7 +367,7 @@ mod tests {
         // So does a log too long to keep, and none of it is lost.
         let mut c = Console::new(Screen(vec![PADDING; 72 * 48]), &FB);
         for _ in 0..KEPT / 3 {
-            write!(c, "ef\n").unwrap();
+            writeln!(c, "ef").unwrap();
         }
         assert!(dark(&c.pixels));
         write!(c, "gh").unwrap();
