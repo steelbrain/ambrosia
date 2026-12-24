@@ -5,7 +5,7 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
-## Unreleased
+## 0.1.5 - The boot logo and SIP flags
 
 - A guest with a display boots with the Apple logo on the screen, as a Mac
   does. Ambrosia's log is no longer drawn before it: a boot that stops, or

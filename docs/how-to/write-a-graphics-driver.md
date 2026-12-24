@@ -131,7 +131,7 @@ the early console's first line:
 
 ```text
 ambrosia: graphics driver Drivers/my-display.elf: <size> bytes at <base>
-ambrosia: Ambrosia 0.1.4: early console, 1024x768 at 0x50000000
+ambrosia: Ambrosia 0.1.5: early console, 1024x768 at 0x50000000
 ```
 
 The screen stays black until Ambrosia enters the kernel, then shows the
