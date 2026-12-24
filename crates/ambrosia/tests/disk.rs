@@ -27,6 +27,7 @@
 use ambrosia::apfs::{Container, Kind, Role, Volume};
 use ambrosia::block::{BlockDevice, SECTOR};
 use ambrosia::gpt::{APFS_TYPE, Gpt};
+use ambrosia::logo::Logo;
 use ambrosia::{files, img4, nvram};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -234,6 +235,30 @@ fn boot_files() {
     // NVRAM changes as the guest runs, so it is checked for a valid bank.
     assert_eq!(found.nvram_region.len(), 1 << 20);
     assert!(nvram::current(&found.nvram_region, 2).is_ok());
+}
+
+/// Reads the boot logo at both sizes, from a guest of whose disk no fixture
+/// need tell.
+#[test]
+fn boot_logo() {
+    let (Some(image), Some(aux)) = (
+        std::env::var_os("AMBROSIA_TEST_DISK"),
+        std::env::var_os("AMBROSIA_TEST_AUX"),
+    ) else {
+        eprintln!("skipping: set AMBROSIA_TEST_DISK and AMBROSIA_TEST_AUX to read the boot logo");
+        return;
+    };
+    let open = |p: &std::ffi::OsStr| ImageDisk {
+        file: File::open(p).unwrap(),
+        stats: Rc::default(),
+    };
+    let found = files::read_all(&mut open(&image), &mut open(&aux), &mut |_| {}).unwrap();
+    let file = found.logo.expect("a boot logo in the Preboot volume");
+    for rows in [1080, 2160] {
+        let logo = Logo::read(&file, rows).unwrap();
+        println!("a boot logo of {} by {}", logo.width, logo.height);
+        assert!(logo.white.contains(&0) && logo.white.contains(&255));
+    }
 }
 
 /// Reads the partition table and every container and volume, lists the boot

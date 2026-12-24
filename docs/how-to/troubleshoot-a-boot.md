@@ -59,6 +59,8 @@ A configuration bundle adds lines of its own:
   for them, and `graphics driver: <n> displays, but Graphics.DisplayNode
   names nodes for only <m>` when the device drives more displays than the
   configuration names nodes for;
+- `no boot logo: ...`, when there is a display and the guest's disk has no
+  logo to show on it ([the boot logo](../boot-process.md#the-boot-logo));
 - `SIP flags <flags>, from CsrActiveConfig`, when the configuration sets
   them;
 - `patch for <identifier>: <n> replaced`, one for each patch;

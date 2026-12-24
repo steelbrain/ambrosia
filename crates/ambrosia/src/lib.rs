@@ -29,6 +29,7 @@ pub mod graphics;
 pub mod im4m;
 pub mod img4;
 pub mod kext;
+pub mod logo;
 pub mod macho;
 pub mod nvram;
 pub mod pac;

@@ -20,6 +20,7 @@ use ambrosia::boot::{self, Memory};
 use ambrosia::bundle::Bundle;
 use ambrosia::config::Config;
 use ambrosia::files;
+use ambrosia::logo::Logo;
 use ambrosia::ram::{self, Plan};
 use ambrosia::restore;
 use ambrosia::tree::Machine;
@@ -301,6 +302,22 @@ extern "C" fn main() -> ! {
             halt()
         }
     };
+    // The logo takes the log's place on the screen last of all, so that an
+    // error that stops the boot stays there to read.
+    let logo = match (&framebuffer, &found.logo) {
+        (None, _) => None,
+        (Some(_), None) => {
+            log!("no boot logo: macOS keeps none in its Preboot volume");
+            None
+        }
+        (Some(fb), Some(file)) => match Logo::read(file, fb.height) {
+            Ok(logo) => Some(logo),
+            Err(e) => {
+                log!("no boot logo: {e}");
+                None
+            }
+        },
+    };
     let seed = boot::seed(m.rnd, timer());
     let mut ram = Ram(plan);
 
@@ -330,6 +347,9 @@ extern "C" fn main() -> ! {
     let (start, high) = HEAP.used();
     mmu::clean(start as u64, (high - start) as u64);
     log!("entering the kernel at {:#x}", handoff.entry);
+    if let Some(logo) = &logo {
+        screen::show(logo);
+    }
     // SAFETY: the kernel is placed and its memory clean; this never returns.
     unsafe { enter_kernel(handoff.entry, handoff.boot_args) }
 }

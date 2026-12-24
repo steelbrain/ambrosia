@@ -4,6 +4,7 @@
 
 use ambrosia::console::{Console, Pixels};
 use ambrosia::graphics::Framebuffer;
+use ambrosia::logo::Logo;
 use core::cell::UnsafeCell;
 use core::fmt::{self, Write};
 
@@ -43,6 +44,15 @@ pub unsafe fn start(fb: &Framebuffer) {
     // SAFETY: one CPU, and `print` holds no reference to the console
     // between calls, so this write is the only access.
     unsafe { *SCREEN.0.get() = Some(c) };
+}
+
+/// Shows the boot logo in place of the log, if the console is up.
+pub fn show(logo: &Logo) {
+    // SAFETY: one CPU, and nothing `show` calls logs, so this is the only
+    // reference to the console while it lives.
+    if let Some(c) = unsafe { &mut *SCREEN.0.get() } {
+        c.show(logo);
+    }
 }
 
 /// Draws log text, if the console is up.

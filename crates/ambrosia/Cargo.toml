@@ -9,9 +9,9 @@ readme = "README.md"
 publish.workspace = true
 
 [dependencies]
-# LZFSE, which the kernel collection's IM4P payload is packed with. Pure Rust,
-# no_std and forbids unsafe code.
-compcol = { version = "0.7.8", default-features = false, features = ["alloc", "lzfse"] }
+# LZFSE, which the kernel collection's IM4P payload is packed with, and zlib,
+# which the boot logo's PNG is. Pure Rust, no_std and forbids unsafe code.
+compcol = { version = "0.7.8", default-features = false, features = ["alloc", "lzfse", "zlib"] }
 # The early console's glyphs: font8x8's, whose bitmaps are in the public
 # domain; the crate is MIT. Without its default features it is no_std and
 # gives the bitmaps as tables.

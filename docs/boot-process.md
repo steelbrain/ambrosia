@@ -646,6 +646,21 @@ ambrosia: ramdisk 0x16400000 bytes at 0x104e84000, trust cache at 0x10007c000
 ambrosia: entering the restore kernel at 0x102ecc480
 ```
 
+## The boot logo
+
+Where a graphics driver module gave a display, the screen the kernel gets
+shows the Apple logo, white on black in the middle, as iBoot leaves it on a
+Mac. Ambrosia carries no picture. macOS keeps one in the main container's
+Preboot volume, for the login window an Intel Mac's firmware shows:
+`/G/usr/standalone/i386/EfiLoginUI/appleLogo.efires`, a file of PNGs, which
+[`logo.rs`](../crates/ambrosia/src/logo.rs) reads. A screen of 1600 rows or
+more gets the larger of its two sizes.
+
+The logo takes the log's place on the screen after the log's last line, so
+an error that stops the boot stays there to read. Without the file, or with
+one Ambrosia can't read, the boot goes on with the log on the screen, and a
+line says `no boot logo: ...`.
+
 ## The log
 
 Every line goes to the machine's UART, a PL011 at 0x20010000, starting

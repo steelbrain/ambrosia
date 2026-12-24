@@ -13,6 +13,7 @@ use crate::apfs::{self, Container, Inode, Role, Volume};
 use crate::block::{BlockDevice, SECTOR};
 use crate::boot::{self, Files};
 use crate::gpt::{self, APFS_TYPE, Gpt, ISC_TYPE};
+use crate::logo;
 use crate::sha384::sha384;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -71,6 +72,9 @@ pub struct BootFiles {
     pub sfr_manifest: Vec<u8>,
     /// The aux disk's NVRAM region, every bank of it.
     pub nvram_region: Vec<u8>,
+    /// The boot logo's file, [`logo::PATH`] in `/<group>/`, which the boot
+    /// does without where macOS keeps none.
+    pub logo: Option<Vec<u8>>,
 }
 
 impl BootFiles {
@@ -439,6 +443,7 @@ pub fn read_all<D: BlockDevice>(
     let base_root_hash = boot_file(&format!("{fw}/base_system_root_hash.img4"))?;
     let static_trust_cache = boot_file(&format!("{fw}/FUD/StaticTrustCache.img4"))?;
     let base_trust_cache = boot_file(&format!("{fw}/FUD/BaseSystemTrustCache.img4"))?;
+    let logo = preboot.read(&format!("/{volume_group}/{}", logo::PATH)).ok();
 
     // The policy is named for its nonce's hash. Beside it is the one
     // recoveryOS boots with.
@@ -472,6 +477,7 @@ pub fn read_all<D: BlockDevice>(
         policy,
         sfr_manifest,
         nvram_region,
+        logo,
     })
 }
 

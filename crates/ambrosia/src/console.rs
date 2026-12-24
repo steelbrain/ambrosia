@@ -14,6 +14,7 @@
 //! the row after it, so the newest line is followed by a blank one.
 
 use crate::graphics::Framebuffer;
+use crate::logo::Logo;
 use core::fmt;
 use font8x8::legacy::BASIC_LEGACY;
 
@@ -117,6 +118,7 @@ pub fn display(status: i32, fb: Framebuffer, window: (u64, u64)) -> Result<Frame
 pub struct Console<P> {
     pixels: P,
     width: usize,
+    height: usize,
     /// The stride in pixels.
     stride: usize,
     cols: usize,
@@ -133,6 +135,7 @@ impl<P: Pixels> Console<P> {
         let mut c = Console {
             pixels,
             width,
+            height,
             stride: fb.stride as usize / 4,
             cols: width / CELL,
             rows: height / CELL,
@@ -143,6 +146,28 @@ impl<P: Pixels> Console<P> {
             c.fill(y, BACKGROUND);
         }
         c
+    }
+
+    /// Clears the screen and draws `logo` in its middle, where iBoot has it.
+    /// One larger than the screen is not drawn.
+    pub fn show(&mut self, logo: &Logo) {
+        for y in 0..self.height {
+            self.fill(y, BACKGROUND);
+        }
+        (self.col, self.row) = (0, 0);
+        if logo.width > self.width || logo.height > self.height {
+            return;
+        }
+        let (x0, y0) = (
+            (self.width - logo.width) / 2,
+            (self.height - logo.height) / 2,
+        );
+        for (y, row) in logo.white.chunks_exact(logo.width).enumerate() {
+            for (x, &white) in row.iter().enumerate() {
+                let index = (y0 + y) * self.stride + x0 + x;
+                self.pixels.set(index, u32::from(white) * 0x0001_0101);
+            }
+        }
     }
 
     fn fill(&mut self, y: usize, value: u32) {
@@ -272,6 +297,31 @@ mod tests {
         assert_eq!(cell(s, 1, 2), glyph(b'g'));
         // The padding past the width is never written.
         assert!((0..48).all(|y| at(s, 64, y) == PADDING && at(s, 63, y) != PADDING));
+    }
+
+    #[test]
+    fn shows_a_logo_in_the_middle_of_a_cleared_screen() {
+        let mut c = Console::new(Screen(vec![PADDING; 72 * 48]), &FB);
+        write!(c, "abcdefghijkl").unwrap();
+        let logo = |width, height| Logo {
+            width,
+            height,
+            white: vec![0x80; width * height],
+        };
+        c.show(&logo(4, 2));
+        for (y, x) in (0..48).flat_map(|y| (0..72).map(move |x| (y, x))) {
+            let want = match (x, y) {
+                (64.., _) => PADDING,
+                (30..34, 23..25) => 0x0080_8080,
+                _ => BACKGROUND,
+            };
+            assert_eq!(at(&c.pixels, x, y), want, "{x}, {y}");
+        }
+        // The log after it, an exception's, starts at the top.
+        write!(c, "x").unwrap();
+        assert_eq!(cell(&c.pixels, 0, 0), glyph(b'x'));
+        c.show(&logo(65, 1));
+        assert!((0..64).all(|x| at(&c.pixels, x, 24) == BACKGROUND));
     }
 
     #[test]

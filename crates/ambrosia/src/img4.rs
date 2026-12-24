@@ -197,7 +197,7 @@ impl Payload<'_> {
         match self.packing {
             Packing::Raw if self.data.len() == need => out.copy_from_slice(self.data),
             Packing::Raw => return Err(Error::BadSize),
-            Packing::Lzfse => lzfse(self.data, out)?,
+            Packing::Lzfse => decode(compcol::lzfse::Decoder::new(), self.data, out)?,
             Packing::Lzss => {
                 let (size, body) = lzss_header(self.data)?;
                 if size != need || lzss(body, out) != need {
@@ -221,10 +221,13 @@ impl Payload<'_> {
     }
 }
 
-/// Decodes an LZFSE stream that unpacks to exactly `out.len()` bytes.
-fn lzfse(data: &[u8], out: &mut [u8]) -> Result<(), Error> {
-    use compcol::{Decoder, Status};
-    let mut d = compcol::lzfse::Decoder::new();
+/// Unpacks, with `d`, a stream that holds exactly `out.len()` bytes.
+pub(crate) fn decode(
+    mut d: impl compcol::Decoder,
+    data: &[u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
+    use compcol::Status;
     let (mut consumed, mut written) = (0, 0);
     loop {
         // Once `out` is full, what is left must be the end of the stream.

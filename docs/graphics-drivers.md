@@ -248,9 +248,11 @@ It must:
 ## What the kernel draws
 
 The kernel takes a framebuffer outside RAM, in a PCI BAR. It draws its
-progress bar there, centred near the bottom, under Ambrosia's log, and
-advances it as the boot goes on. It draws no Apple logo and doesn't clear
-the screen. With the boot argument `-v` the screen is the same: the
+progress bar there, centred near the bottom, and advances it as the boot
+goes on. It draws no Apple logo and doesn't clear the screen: on a Mac the
+logo is iBoot's. So as the last thing before the kernel, Ambrosia clears
+its log off the screen and draws the logo in the middle, from the guest's
+own disk ([the boot logo](boot-process.md#the-boot-logo)). With the boot argument `-v` the screen is the same: the
 progress bar and no text.
 
 ## Where the BARs go
@@ -339,6 +341,7 @@ ambrosia: entering the kernel at 0x103304480
 ```
 
 The screen shows the log from the early console's first line to the
-kernel's entry, then the kernel's progress bar beneath it. The guest
+kernel's entry, then the logo in its place, with the kernel's progress bar
+beneath it. The guest
 answers SSH about as soon as a plain guest does. macOS has no driver for
 `bochs-display`, so the kernel's console is all the screen ever shows.
