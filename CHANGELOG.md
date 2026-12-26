@@ -5,6 +5,15 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
+## Unreleased
+
+- On a hypervisor that keeps the guest's pointer authentication keys, one
+  that answers the kernel's own calls for them, Ambrosia leaves the kernel's
+  calls and its reset vector as they are. The log then has the line
+  `the hypervisor keeps the PAC keys: ...`. HVF's public API and TCG refuse
+  the calls, and nothing changes there
+  ([docs/boot-process.md](docs/boot-process.md#who-keeps-the-keys)).
+
 ## 0.1.6 - Kexts that start before user space
 
 - `Early` in an entry of `Kernel` > `Add` has the kernel register that kext

@@ -54,6 +54,7 @@ fn machine() -> Machine {
         display: None,
         display_nodes: Vec::new(),
         avp_rtc: true,
+        hypervisor_keys: false,
     }
 }
 

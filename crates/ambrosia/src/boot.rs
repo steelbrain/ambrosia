@@ -585,6 +585,27 @@ fn unpack_collection<'m>(
     Ok((c, h, kc))
 }
 
+/// Lets the kernel run on the keys the firmware set, where the hypervisor
+/// doesn't keep the guest's: `pac_pass`, then `reset_keys`. Where it does, the
+/// kernel's calls succeed on every CPU, and its code stays as it is.
+fn kernel_keys(
+    kc: &mut [u8],
+    c: &Collection,
+    h: &Header,
+    m: &Machine,
+    seed: &[u8; 48],
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<(), Error> {
+    if m.hypervisor_keys {
+        log(format_args!(
+            "the hypervisor keeps the PAC keys: the kernel's calls for them stay as they are"
+        ));
+        return Ok(());
+    }
+    pac_pass(kc, c, h, log)?;
+    reset_keys(kc, c, h, &pac_keys(seed), log)
+}
+
 /// Makes the PAC spins in the collection's executable segments `nop`s, and
 /// logs how many.
 fn pac_pass(
@@ -1016,8 +1037,7 @@ pub fn prepare(
         )));
     }
 
-    pac_pass(kc, &c, &h, log)?;
-    reset_keys(kc, &c, &h, &pac_keys(seed), log)?;
+    kernel_keys(kc, &c, &h, m, seed, log)?;
 
     // The configuration's patches, each over the segments of the entry it
     // names, but the __LINKEDIT they all share.
@@ -1271,8 +1291,7 @@ pub fn prepare_restore(
 
     // The PAC spins are in the collection's executable segments, and the
     // other CPUs start at its reset vector, as in the installed system's.
-    pac_pass(kc, &c, &h, log)?;
-    reset_keys(kc, &c, &h, &pac_keys(seed), log)?;
+    kernel_keys(kc, &c, &h, m, seed, log)?;
     let parts = Parts::new(&c, &h)?;
     let dt_at = sepfw_at + PAGE;
 
@@ -1579,6 +1598,7 @@ mod tests {
             display: None,
             display_nodes: Vec::new(),
             avp_rtc: true,
+            hypervisor_keys: false,
         }
     }
 

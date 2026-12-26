@@ -1,7 +1,9 @@
-//! The pointer authentication keys. XNU on vmapple never sets them, so the
-//! kernel and every process run on the keys the firmware leaves. This sets
-//! them on the boot CPU; the kernel's reset vector sets the same ones on each
-//! other CPU (docs/boot-process.md, "The pointer authentication keys").
+//! The pointer authentication keys. XNU on vmapple never sets them itself: it
+//! asks the hypervisor to. Where the hypervisor refuses, the kernel and every
+//! process run on the keys the firmware leaves. This finds out which it is,
+//! and sets the keys on the boot CPU; the kernel's reset vector sets the same
+//! ones on each other CPU (docs/boot-process.md, "The pointer authentication
+//! keys").
 
 use core::arch::asm;
 
@@ -36,4 +38,31 @@ pub fn set(keys: &[u64; 10]) {
             in(reg) keys[9],
         );
     }
+}
+
+/// Whether the hypervisor keeps the guest's pointer authentication keys: it
+/// answers 0, which the kernel takes for success, to the call the kernel
+/// makes first on each CPU (docs/machine.md, "The PAC hypercalls").
+pub fn hypervisor_keeps() -> bool {
+    /// The function ID of the call that sets a CPU's initial keys.
+    const SET_INITIAL_STATE: u64 = 0xc100_0000;
+    let refused: u64;
+    // SAFETY: the kernel starts its CPUs with the same instruction (PSCI), so
+    // the machine has a hypervisor or its stand-in behind it. The call can
+    // change the keys of this CPU, which the firmware doesn't use, and the
+    // registers the SMC calling convention lets it, all given here.
+    unsafe {
+        asm!(
+            "hvc #0",
+            inout("x0") SET_INITIAL_STATE => refused,
+            inout("x1") 0u64 => _,
+            inout("x2") 0u64 => _,
+            inout("x3") 0u64 => _,
+            lateout("x4") _, lateout("x5") _, lateout("x6") _, lateout("x7") _,
+            lateout("x8") _, lateout("x9") _, lateout("x10") _, lateout("x11") _,
+            lateout("x12") _, lateout("x13") _, lateout("x14") _, lateout("x15") _,
+            lateout("x16") _, lateout("x17") _,
+        );
+    }
+    refused == 0
 }

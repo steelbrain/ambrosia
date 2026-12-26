@@ -65,6 +65,9 @@ pub struct Machine {
     /// calendar time with: its ID register reads 0xf001, which is how iBoot
     /// tells.
     pub avp_rtc: bool,
+    /// Whether the hypervisor keeps the guest's pointer authentication keys:
+    /// it takes the kernel's own calls for them, which most refuse.
+    pub hypervisor_keys: bool,
 }
 
 /// What Ambrosia read from the guest's disks, besides the kernel.
@@ -1081,6 +1084,7 @@ mod tests {
             display: None,
             display_nodes: Vec::new(),
             avp_rtc: true,
+            hypervisor_keys: false,
         }
     }
 

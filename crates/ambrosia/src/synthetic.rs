@@ -386,6 +386,7 @@ fn machine() -> Machine {
         display: None,
         display_nodes: Vec::new(),
         avp_rtc: true,
+        hypervisor_keys: false,
     }
 }
 
@@ -846,6 +847,58 @@ fn both_boots_set_the_keys_at_the_reset_vector() {
             "the page of the kernel's entry point, 0xfffffe0007008480, doesn't start with the \
              reset vector that sets the other CPUs' pointer authentication keys"
         );
+    }
+}
+
+/// Where the hypervisor keeps the keys, both boots leave the kernel's calls
+/// for them and its reset vector as they are, and say so. Elsewhere the same
+/// kernel's spin is a `nop`.
+#[test]
+fn both_boots_leave_the_keys_to_a_hypervisor_that_keeps_them() {
+    let (mut o, mut r) = (Objects::new(), RestoreObjects::new());
+    let mut kc = kernel_collection();
+    // hvc #0; cbnz x0, .
+    kc[0x4600..0x4608].copy_from_slice(&[0x02, 0, 0, 0xd4, 0, 0, 0, 0xb5]);
+    o.kernel = im4p(b"krnl", &kc);
+    r.kernelcache = im4p(b"krnl", &kc);
+    let run = |restore: bool, hypervisor_keys: bool| {
+        let m = Machine {
+            hypervisor_keys,
+            ..machine()
+        };
+        let (mut ram, mut lines) = (Ram::new(&m), Vec::new());
+        let seed = [3; 48];
+        let mut log = |a: fmt::Arguments<'_>| lines.push(alloc::format!("{a}"));
+        let h = if restore {
+            boot::prepare_restore(&m, &r.input(&o), &o.nvram, &mut ram, LIMIT, &seed, &mut log)
+        } else {
+            boot::prepare(
+                &m,
+                &o.files(),
+                &Config::default(),
+                &mut ram,
+                LIMIT,
+                &seed,
+                &mut log,
+            )
+        }
+        .unwrap();
+        lines.retain(|l| l.contains("PAC"));
+        let code = ram.bytes(h.entry & !0xfff, 0x4000).unwrap().to_vec();
+        (code, lines)
+    };
+    for restore in [false, true] {
+        let (code, lines) = run(restore, true);
+        assert!(code == kc[0x4000..0x8000]);
+        assert_eq!(
+            lines,
+            ["the hypervisor keeps the PAC keys: the kernel's calls for them stay as they are"]
+        );
+        let (code, lines) = run(restore, false);
+        assert_eq!(code[0x604..0x608], 0xd503_201fu32.to_le_bytes());
+        assert!(code[..0x200] != kc[0x4000..0x4200]);
+        assert_eq!(lines[0], "1 PAC spins made nops");
+        assert_eq!(lines.len(), 2);
     }
 }
 

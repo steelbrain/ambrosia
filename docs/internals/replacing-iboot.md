@@ -284,13 +284,15 @@ per-process B keys and no EL0 diversifier. A pointer a process signs with
 a B key would authenticate in any other process, given the same modifier.
 
 **The other way.** The VMM could answer the calls and keep per-process
-keys. Under TCG they reach QEMU, which could. Under HVF only an `smc #0`
-with a PAC function ID exits to the VMM, so the kernel's 19 `hvc #0` would
-have to become `smc #0`, still a change to the kernel. Every call would
-then be a VM exit, and a boot under TCG makes about 300,000 PAC calls in
-its first 10 seconds. And without Apple's per-exception-level keys, which
-the public HVF API doesn't give, the kernel would still share its keys
-with user space. So Ambrosia takes the `nop`s.
+keys. Ambrosia leaves the kernel as it is for one that does ([who keeps the
+keys](../boot-process.md#who-keeps-the-keys)). Under TCG they reach QEMU,
+which could. Under HVF only an `smc #0` with a PAC function ID exits to the
+VMM, so the kernel's 19 `hvc #0` would have to become `smc #0`, still a
+change to the kernel. Every call would then be a VM exit, and a boot under
+TCG makes about 300,000 PAC calls in its first 10 seconds. And without
+Apple's per-exception-level keys, which the public HVF API doesn't give,
+the kernel would still share its keys with user space. So under HVF and TCG
+Ambrosia takes the `nop`s.
 
 ## The keys
 

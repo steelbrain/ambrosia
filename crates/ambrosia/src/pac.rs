@@ -1,5 +1,5 @@
 //! The changes that let the kernel run on the firmware's pointer
-//! authentication keys.
+//! authentication keys, where the hypervisor doesn't keep the guest's.
 //!
 //! **The PAC spins.** A vmapple kernel asks the hypervisor to manage its
 //! pointer authentication keys with `hvc #0`. Hypervisor.framework's public

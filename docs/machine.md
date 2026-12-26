@@ -196,7 +196,8 @@ installed system the same.
 - **PSCI**, called with `hvc #0`. The kernel starts the other CPUs with
   `CPU_ON`. The VMM needs to do nothing about their pointer authentication
   keys, which each sets as it starts
-  ([the boot process](boot-process.md#the-other-cpus-keys)).
+  ([the boot process](boot-process.md#the-other-cpus-keys)), unless it
+  [answers the kernel's calls for them](#the-pac-hypercalls).
 - **The GICv2m** sets bit 31 of `V2M_MSI_TYPER`, as macOS expects. From
   14.6.1 on, macOS has a PCIe MSI controller that uses it; 13.6 has none,
   so a PCIe device on 13.6 gets no message-signalled interrupt.
@@ -254,3 +255,12 @@ From macOS 14 on, the kernel spins when one of these calls fails.
 Ambrosia turns each spin into a `nop`, under HVF and TCG alike, so the VMM
 needs to do nothing for them. The kernel and every process then share the
 firmware's one set of keys.
+
+A VMM can answer the calls instead. Ambrosia makes the first one,
+0xC1000000 with X1 to X3 zero, once as it starts. If X0 comes back 0, it
+changes neither the spins nor the reset vector
+([the boot process](boot-process.md#who-keeps-the-keys)). All the kernel's
+calls must then succeed, and every CPU must accept the pointers another one
+signed, though only the boot CPU has the keys Ambrosia writes: the VMM
+gives each CPU its keys in that first call, or emulates pointer
+authentication so that it doesn't depend on the key registers.

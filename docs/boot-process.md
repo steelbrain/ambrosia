@@ -21,14 +21,15 @@ what each one took to find.
 7. [Unpacking them](#unpacking-them)
 8. [NVRAM and the clock](#nvram-and-the-clock)
 9. [The memory layout](#the-memory-layout)
-10. [The PAC nop pass](#the-pac-nop-pass)
-11. [The other CPUs' keys](#the-other-cpus-keys)
-12. [The configuration's patches](#the-configurations-patches)
-13. [Placing the kexts](#placing-the-kexts)
-14. [Redirects](#redirects)
-15. [The device tree](#the-device-tree)
-16. [The boot arguments](#the-boot-arguments)
-17. [Entering the kernel](#entering-the-kernel)
+10. [Who keeps the keys](#who-keeps-the-keys)
+11. [The PAC nop pass](#the-pac-nop-pass)
+12. [The other CPUs' keys](#the-other-cpus-keys)
+13. [The configuration's patches](#the-configurations-patches)
+14. [Placing the kexts](#placing-the-kexts)
+15. [Redirects](#redirects)
+16. [The device tree](#the-device-tree)
+17. [The boot arguments](#the-boot-arguments)
+18. [Entering the kernel](#entering-the-kernel)
 
 [The log](#the-log) covers what Ambrosia prints throughout.
 
@@ -188,10 +189,11 @@ ambrosia: macOS <volume group UUID>, boot objects <manifest hash>
 
 XNU on `vmapple` never writes the pointer authentication key registers, so
 the keys the firmware leaves are the ones the kernel and every process run
-on for the guest's life. Once it has read the boot objects, Ambrosia
-derives five 128-bit keys, IA, IB, DA, DB and GA, from the boot's seed
-([randomness](#the-memory-layout)) with SHA-384, so each key differs and
-they change from boot to boot. It writes them on the boot CPU before it
+on for the guest's life, unless the hypervisor
+[looks after them](#who-keeps-the-keys). Once it has read the boot objects,
+Ambrosia derives five 128-bit keys, IA, IB, DA, DB and GA, from the boot's
+seed ([randomness](#the-memory-layout)) with SHA-384, so each key differs
+and they change from boot to boot. It writes them on the boot CPU before it
 lays out the kernel ([`keys.rs`](../crates/firmware/src/keys.rs)). Each
 other CPU sets the same keys as it starts
 ([the other CPUs' keys](#the-other-cpus-keys)).
@@ -324,6 +326,22 @@ and the kernel's own fixups. It records them in the handover:
 
 ```text
 ambrosia: vtable-disc: 2 donor vtable(s), <count> slot(s) in the handover
+```
+
+## Who keeps the keys
+
+A `vmapple` kernel asks the hypervisor for its pointer authentication keys
+as each CPU starts, with `hvc #0` and function ID 0xC1000000. Ambrosia makes
+that call once itself, on the boot CPU before it reads the bundle
+(`hypervisor_keeps` in [`keys.rs`](../crates/firmware/src/keys.rs)). HVF's
+public API and TCG refuse it, and Ambrosia makes the two changes to the
+kernel below. A hypervisor that answers 0 looks after the keys itself
+([the machine](machine.md#the-pac-hypercalls)). Ambrosia then leaves the
+kernel's calls and its reset vector as they are, and logs one line in place
+of the two sections' lines:
+
+```text
+ambrosia: the hypervisor keeps the PAC keys: the kernel's calls for them stay as they are
 ```
 
 ## The PAC nop pass

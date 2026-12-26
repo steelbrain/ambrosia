@@ -217,6 +217,7 @@ extern "C" fn main() -> ! {
         display: None,
         display_nodes: alloc::vec::Vec::new(),
         avp_rtc: avp_rtc(),
+        hypervisor_keys: keys::hypervisor_keeps(),
     };
 
     // The bundle's stretch of RAM, up to the heap. Nothing writes it while

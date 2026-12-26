@@ -39,7 +39,10 @@ Line by line:
 7. How many of the kernel's PAC spins were made `nop`s. The 12.6 and 13.6
    kernels have none, and those of 14.6.1 to 27.2.1 have 19 each.
 8. Where the other CPUs start, which now sets their keys
-   ([boot process](../boot-process.md#the-other-cpus-keys)).
+   ([boot process](../boot-process.md#the-other-cpus-keys)). On a
+   hypervisor that keeps the guest's keys itself, one line that says so
+   stands in place of this one and the last
+   ([boot process](../boot-process.md#who-keeps-the-keys)).
 9. The memory layout written into the boot arguments, and the kernel's
    slide.
 10. The jump into the kernel.
