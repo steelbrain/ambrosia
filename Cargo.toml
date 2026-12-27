@@ -36,3 +36,8 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 debug = true
+
+# The decoder that unpacks the kernel collection, tens of megabytes, is built
+# for speed. The rest is built for size.
+[profile.release.package.compcol]
+opt-level = 3
