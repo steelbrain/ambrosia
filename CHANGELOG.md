@@ -13,6 +13,13 @@ release's image is published with the release.
   `the hypervisor keeps the PAC keys: ...`. HVF's public API and TCG refuse
   the calls, and nothing changes there
   ([docs/boot-process.md](docs/boot-process.md#who-keeps-the-keys)).
+- A kext whose executable is a universal binary, as Xcode builds a kext for
+  Intel and Apple silicon Macs, is placed from its arm64e slice, where the
+  boot stopped with `the executable is not a 64-bit little-endian Mach-O`
+  and `ambrosia-bundle` asked for `lipo -thin arm64e`. One without an
+  arm64e slice stops the boot with
+  `the executable is a universal binary with no arm64e slice`
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
 
 ## 0.1.6 - Kexts that start before user space
 

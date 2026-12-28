@@ -80,7 +80,8 @@ pub enum Error {
     NoDriver(String),
     /// A kext in the bundle that no `Kernel.Add` entry names: its path.
     Unnamed(String),
-    /// A kext executable that is a universal binary: its path in the bundle.
+    /// A kext executable that is a universal binary with no arm64e slice:
+    /// its path in the bundle.
     Universal(String),
     /// A kext executable that is not a 64-bit Mach-O: its path in the bundle.
     NotMachO(String),
@@ -268,8 +269,8 @@ impl fmt::Display for Error {
             ),
             Error::Universal(path) => write!(
                 f,
-                "{path}: a universal binary; the firmware reads a thin arm64e Mach-O, which \
-                 lipo -thin arm64e takes out of it"
+                "{path}: a universal binary with no arm64e slice; the firmware takes a kext's \
+                 arm64e slice, so build it with -arch arm64e"
             ),
             Error::NotMachO(path) => write!(
                 f,
@@ -282,6 +283,7 @@ impl fmt::Display for Error {
             Error::Kext(path, e) => {
                 let why = match e {
                     kext::Error::BadMagic => "not a 64-bit Mach-O".into(),
+                    kext::Error::Universal => "a universal binary with no arm64e slice".into(),
                     kext::Error::NotArm64e(arch) => {
                         format!("built for {arch}, not arm64e; build the kext with -arch arm64e")
                     }

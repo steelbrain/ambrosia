@@ -26,6 +26,9 @@ use core::fmt;
 pub enum Error {
     /// Not a 64-bit little-endian Mach-O.
     BadMagic,
+    /// A universal binary without an arm64e slice within the file
+    /// ([`arm64e_slice`] takes the slice of one that has it).
+    Universal,
     /// A Mach-O for another architecture than arm64e, the one kernel code
     /// on Apple silicon is built for.
     NotArm64e(Arch),
@@ -127,6 +130,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadMagic => f.write_str("the executable is not a 64-bit little-endian Mach-O"),
+            Error::Universal => {
+                f.write_str("the executable is a universal binary with no arm64e slice")
+            }
             Error::NotArm64e(arch) => write!(f, "the executable is built for {arch}, not arm64e"),
             Error::NotKext => f.write_str("the executable is not a kext, an MH_KEXT_BUNDLE"),
             Error::Truncated => {
@@ -211,6 +217,63 @@ const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 const CPU_TYPE_X86_64: u32 = 0x0100_0007;
 const CPU_SUBTYPE_ARM64E: u32 = 2;
 const CPU_SUBTYPE_MASK: u32 = 0xff00_0000;
+
+/// A universal binary's magic, big-endian as all of its header is, with
+/// 32-bit offsets and sizes (`fat_arch`, 20 bytes an entry) or 64-bit ones
+/// (`fat_arch_64`, 32 bytes).
+const FAT_MAGIC: u32 = 0xcafe_babe;
+const FAT_MAGIC_64: u32 = 0xcafe_babf;
+
+/// The big-endian `u32` at `at` in `d`, as a universal binary's header holds
+/// it.
+fn be32(d: &[u8], at: usize) -> Option<u32> {
+    bytes::array(d, at).map(u32::from_be_bytes)
+}
+
+/// Whether `d` starts with a universal binary's magic.
+fn is_universal(d: &[u8]) -> bool {
+    matches!(be32(d, 0), Some(FAT_MAGIC | FAT_MAGIC_64))
+}
+
+/// The kext's arm64e Mach-O in `d`. A universal binary, which holds a Mach-O
+/// for each architecture it was built for, as Xcode builds a kext for Intel
+/// and Apple silicon Macs, gives its arm64e slice; any other file is given
+/// as it is. A universal binary whose header names no arm64e slice within
+/// the file is given as it is too, and [`Kext::parse`] refuses it.
+pub fn arm64e_slice(d: &[u8]) -> &[u8] {
+    let entry = match be32(d, 0) {
+        Some(FAT_MAGIC) => 20,
+        Some(FAT_MAGIC_64) => 32,
+        _ => return d,
+    };
+    let count = be32(d, 4).unwrap_or(0) as usize;
+    // Each entry must be in the file, so a count past it stops at its end.
+    for at in (0..count).map_while(|i| i.checked_mul(entry)?.checked_add(8)) {
+        let (Some(cputype), Some(subtype)) = (be32(d, at), be32(d, at + 4)) else {
+            break;
+        };
+        if (cputype, subtype & !CPU_SUBTYPE_MASK) != (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E) {
+            continue;
+        }
+        let (offset, size) = if entry == 20 {
+            (
+                be32(d, at + 8).map(u64::from),
+                be32(d, at + 12).map(u64::from),
+            )
+        } else {
+            (
+                bytes::array(d, at + 8).map(u64::from_be_bytes),
+                bytes::array(d, at + 16).map(u64::from_be_bytes),
+            )
+        };
+        let slice = offset.zip(size).and_then(|(offset, size)| {
+            let start = usize::try_from(offset).ok()?;
+            d.get(start..start.checked_add(usize::try_from(size).ok()?)?)
+        });
+        return slice.unwrap_or(d);
+    }
+    d
+}
 
 impl fmt::Display for Arch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -352,6 +415,9 @@ fn cstr_at(d: &[u8], at: usize) -> Result<&[u8], Error> {
 impl<'a> Kext<'a> {
     /// Parses the `MH_KEXT_BUNDLE` at the start of `d`.
     pub fn parse(d: &'a [u8]) -> Result<Kext<'a>, Error> {
+        if is_universal(d) {
+            return Err(Error::Universal);
+        }
         if u32_at(d, 0).map_err(|_| Error::BadMagic)? != MH_MAGIC_64 {
             return Err(Error::BadMagic);
         }
@@ -1132,6 +1198,91 @@ pub(crate) mod tests {
             arch(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E | 0x8100_0000),
             Ok(())
         );
+    }
+
+    /// A universal binary of `slices`, each a CPU type and subtype and the
+    /// bytes of its Mach-O, in the 32-bit form or, with `wide`, the 64-bit
+    /// one. Each slice starts on a 16 KiB boundary, as `lipo` aligns them.
+    fn universal(wide: bool, slices: &[(u32, u32, &[u8])]) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend(if wide { FAT_MAGIC_64 } else { FAT_MAGIC }.to_be_bytes());
+        d.extend((slices.len() as u32).to_be_bytes());
+        let mut at = 0x4000u64;
+        let mut body = Vec::new();
+        for &(cputype, subtype, bytes) in slices {
+            d.extend(cputype.to_be_bytes());
+            d.extend(subtype.to_be_bytes());
+            if wide {
+                d.extend(at.to_be_bytes());
+                d.extend((bytes.len() as u64).to_be_bytes());
+                d.extend(14u32.to_be_bytes());
+                d.extend(0u32.to_be_bytes());
+            } else {
+                d.extend((at as u32).to_be_bytes());
+                d.extend((bytes.len() as u32).to_be_bytes());
+                d.extend(14u32.to_be_bytes());
+            }
+            body.push((at, bytes));
+            at = (at + bytes.len() as u64).next_multiple_of(0x4000);
+        }
+        for (at, bytes) in body {
+            d.resize(at as usize, 0);
+            d.extend_from_slice(bytes);
+        }
+        d
+    }
+
+    /// A universal binary gives its arm64e slice, in either form and in any
+    /// place among the slices, with or without the subtype's capability
+    /// bits, and the slice parses as the kext it is. A thin file is given as
+    /// it is.
+    #[test]
+    fn takes_the_arm64e_slice_of_a_universal_binary() {
+        let k = kext();
+        let x86 = [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1];
+        let arm64 = [0xcf, 0xfa, 0xed, 0xfe, 0xc, 0, 0, 1];
+        for wide in [false, true] {
+            for subtype in [CPU_SUBTYPE_ARM64E, CPU_SUBTYPE_ARM64E | 0x8000_0000] {
+                let d = universal(
+                    wide,
+                    &[
+                        (CPU_TYPE_X86_64, 3, &x86),
+                        (CPU_TYPE_ARM64, 0, &arm64),
+                        (CPU_TYPE_ARM64, subtype, &k),
+                    ],
+                );
+                assert_eq!(arm64e_slice(&d), &k[..]);
+                assert!(Kext::parse(arm64e_slice(&d)).is_ok());
+            }
+        }
+        assert_eq!(arm64e_slice(&k), &k[..]);
+        assert_eq!(arm64e_slice(&[]), &[] as &[u8]);
+    }
+
+    /// A universal binary without an arm64e slice in the file is given as it
+    /// is, and refused as one: with none named, with one past the file's
+    /// end, and with a count of slices past the header's end.
+    #[test]
+    fn refuses_a_universal_binary_without_an_arm64e_slice() {
+        let k = kext();
+        let refused = |d: &[u8]| {
+            assert_eq!(arm64e_slice(d), d);
+            let e = Kext::parse(arm64e_slice(d)).map(|_| ()).unwrap_err();
+            assert_eq!(e, Error::Universal);
+            assert_eq!(
+                e.to_string(),
+                "the executable is a universal binary with no arm64e slice"
+            );
+        };
+        refused(&universal(false, &[(CPU_TYPE_X86_64, 3, &k)]));
+        refused(&universal(true, &[(CPU_TYPE_ARM64, 0, &k)]));
+        let mut past = universal(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E, &k)]);
+        past.truncate(past.len() - 1);
+        refused(&past);
+        let mut many = universal(false, &[(CPU_TYPE_X86_64, 3, &k)]);
+        many[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+        refused(&many);
+        refused(&FAT_MAGIC.to_be_bytes());
     }
 
     /// A load command too short for what it holds is refused: an

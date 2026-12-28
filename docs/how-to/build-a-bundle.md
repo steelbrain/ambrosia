@@ -64,7 +64,8 @@ symbols ([Kernel > Add](../configuration.md#kernel--add)).
 ## 2. Gather the kexts and driver modules
 
 A kext is its bundle directory: `Contents/Info.plist`, and its executable
-under `Contents/MacOS/`, a thin arm64e kext bundle with chained fixups.
+under `Contents/MacOS/`, an arm64e kext bundle with chained fixups, or a
+universal binary with one as its arm64e slice.
 [Adding a kext](add-a-kext.md#building-a-kext) says what Ambrosia needs of
 one. A driver module is one ELF file in the format
 [graphics drivers](../graphics-drivers.md#the-file) describes.

@@ -73,7 +73,8 @@ as two kexts of the same name, are refused too.
 - Each enabled entry of `Kernel` > `Add` has `Contents/Info.plist` under
   its `BundlePath`, with a `CFBundleIdentifier` and a `CFBundleExecutable`,
   and the executable that names under `Contents/MacOS/`.
-- That executable is a thin arm64e Mach-O, and `ambrosia::kext` reads it:
+- That executable is an arm64e Mach-O, or a universal binary with an arm64e
+  slice, which the firmware takes, and `ambrosia::kext` reads it:
   an `MH_KEXT_BUNDLE` with chained fixups and a `_kmod_info` symbol, whose
   header and load commands lie in its segment at file offset 0.
 - `ambrosia::auxkc` can lay the kexts out in the Auxiliary kernel

@@ -224,7 +224,10 @@ The list has room for about 9 KB of the early kexts' Info.plists on macOS
 out the `NSHumanReadableCopyright` strings of as many of the kernel's kexts
 as it needs, about 17 KB in all, which the kernel doesn't read.
 
-A kext's executable must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
+A kext's executable may be a universal binary, as Xcode builds a kext for
+Intel and Apple silicon Macs, and Ambrosia then takes its arm64e slice; it
+reads the header's 32-bit and 64-bit forms. The executable, or its slice,
+must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
 (linked with `-fixup_chains`), a `_kmod_info` symbol, and no
 `LC_UNIXTHREAD` or `LC_FILESET_ENTRY` load command. Its `__TEXT`
 segment must come first in the file, and its other segments with contents,
@@ -254,6 +257,8 @@ can't place stops the boot with `boot failed: kext <id>: <why>`, where
 
 - The executable isn't a kext Ambrosia can read:
   - `the executable is not a 64-bit little-endian Mach-O`
+  - `the executable is a universal binary with no arm64e slice`, or one
+    whose arm64e slice runs past the end of the file
   - `the executable is built for <arch>, not arm64e`, where `<arch>` is
     `arm64`, `x86_64`, or the header's CPU type and subtype
   - `the executable is not a kext, an MH_KEXT_BUNDLE`

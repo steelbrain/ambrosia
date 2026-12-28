@@ -105,7 +105,8 @@ pub struct Kext<'a> {
     pub id: String,
     /// Its Info.plist, as the bundle holds it.
     pub info: &'a [u8],
-    /// Its executable, which its Info.plist names.
+    /// Its executable, which its Info.plist names: of a universal binary,
+    /// the arm64e slice.
     pub executable: &'a [u8],
     /// Whether the kernel registers it with its own kexts, before user space
     /// (`Early`), or with the Auxiliary KC's, once user space asks.
@@ -552,6 +553,8 @@ fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
         .ok_or_else(|| Error::NoCode(path.to_string()))?;
     let exe = format!("{path}/Contents/MacOS/{name}");
     let executable = bundle.file(&exe).ok_or(Error::NoExecutable(exe))?;
+    // A universal binary's arm64e slice, the one Apple silicon runs.
+    let executable = crate::kext::arm64e_slice(executable);
     Ok(Kext {
         path: path.to_string(),
         id,
@@ -857,6 +860,29 @@ mod tests {
                 expect: Some(1)
             }]
         );
+    }
+
+    /// A kext whose executable is a universal binary is read as the binary's
+    /// arm64e slice.
+    #[test]
+    fn reads_a_universal_executable_as_its_arm64e_slice() {
+        let mut fat = Vec::new();
+        for word in [0xcafe_babe_u32, 1, 0x0100_000c, 0x8000_0002, 28, 5, 2] {
+            fat.extend(word.to_be_bytes());
+        }
+        fat.extend(b"MACHO");
+        let a = config(
+            r#"<dict><key>Kernel</key><dict><key>Add</key><array>
+              <dict><key>BundlePath</key><string>Kexts/T.kext</string></dict>
+            </array></dict></dict>"#,
+            &[
+                ("Kexts/T.kext/Contents/Info.plist", 0o100644, KEXT_INFO),
+                ("Kexts/T.kext/Contents/MacOS/T", 0o100755, &fat),
+            ],
+        );
+        let b = Bundle::parse(&a).unwrap();
+        let c = Config::read(&b).unwrap();
+        assert_eq!(c.kexts[0].executable, b"MACHO");
     }
 
     #[test]

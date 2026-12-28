@@ -226,6 +226,35 @@ fn the_firmware_reads_what_create_writes() {
     assert_eq!(check(&archive).unwrap(), summary);
 }
 
+/// A kext whose executable is a universal binary, built for Intel and Apple
+/// silicon Macs, goes in as it is, and the firmware takes its arm64e slice.
+#[test]
+fn a_universal_kext_gives_its_arm64e_slice() {
+    let dir = Dir::new("universal");
+    let mut i = inputs(&dir);
+    let thin = kext_executable();
+    // fat_header and two fat_archs, x86_64 then arm64e, each slice on a
+    // 16 KiB boundary, as lipo writes them.
+    let mut fat = Vec::new();
+    for word in [0xcafe_babe_u32, 2] {
+        fat.extend(word.to_be_bytes());
+    }
+    for (cputype, subtype, at) in [(0x0100_0007, 3, 0x4000), (0x0100_000c, 0x8000_0002, 0x8000)] {
+        for word in [cputype, subtype, at, thin.len() as u32, 14] {
+            fat.extend(word.to_be_bytes());
+        }
+    }
+    fat.resize(0x8000, 0);
+    fat.extend(&thin);
+    i.kexts = vec![write_kext(&dir, "in/A.kext", "org.example.test.a", &fat)];
+    let (archive, summary) = create(&i).unwrap();
+    assert_eq!(summary.kexts[0].id, "org.example.test.a");
+    assert_eq!(check(&archive).unwrap(), summary);
+    let b = Bundle::find(&archive).unwrap().unwrap();
+    assert_eq!(b.file("Kexts/A.kext/Contents/MacOS/K"), Some(&fat[..]));
+    assert_eq!(Config::read(&b).unwrap().kexts[0].executable, thin);
+}
+
 /// A key the firmware doesn't read is no error, but the summary names it,
 /// so the tool can warn of it.
 #[test]
@@ -707,7 +736,7 @@ fn kext_errors() {
     };
     let e = change("fat", |d| d[..4].copy_from_slice(&[0xca, 0xfe, 0xba, 0xbe]));
     assert!(matches!(&e, Error::Universal(p) if p == at), "{e:?}");
-    assert!(e.to_string().contains("lipo -thin arm64e"), "{e}");
+    assert!(e.to_string().contains("no arm64e slice"), "{e}");
 
     let e = change("not-macho", |d| d[0] = 0);
     assert!(matches!(&e, Error::NotMachO(p) if p == at), "{e:?}");
