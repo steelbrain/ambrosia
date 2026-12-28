@@ -43,9 +43,9 @@ Ambrosia reads a kext executable with these properties:
 
 - **An arm64e kext bundle.** A 64-bit Mach-O of type `MH_KEXT_BUNDLE`,
   which the linker writes when given `-kext`, built for arm64e, the
-  architecture of kernel code on Apple silicon. A universal binary, as
-  Xcode builds a kext for Intel and Apple silicon Macs, does too: Ambrosia
-  takes its arm64e slice.
+  architecture of kernel code on Apple silicon. It can also be a slice of a
+  universal binary, as Xcode builds a kext for Intel and Apple silicon
+  Macs: Ambrosia takes the arm64e slice and ignores the others.
 - **Chained fixups.** The linker's `-fixup_chains` stores the kext's
   pointers as chained fixups in an `LC_DYLD_CHAINED_FIXUPS` load command.
   For an arm64e kext they are in the `DYLD_CHAINED_PTR_ARM64E_KERNEL`

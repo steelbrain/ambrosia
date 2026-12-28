@@ -224,20 +224,22 @@ The list has room for about 9 KB of the early kexts' Info.plists on macOS
 out the `NSHumanReadableCopyright` strings of as many of the kernel's kexts
 as it needs, about 17 KB in all, which the kernel doesn't read.
 
-A kext's executable may be a universal binary, as Xcode builds a kext for
-Intel and Apple silicon Macs, and Ambrosia then takes its arm64e slice; it
-reads the header's 32-bit and 64-bit forms. The executable, or its slice,
-must be an arm64e `MH_KEXT_BUNDLE` with chained fixups
-(linked with `-fixup_chains`), a `_kmod_info` symbol, and no
-`LC_UNIXTHREAD` or `LC_FILESET_ENTRY` load command. Its `__TEXT`
-segment must come first in the file, and its other segments with contents,
-but `__LINKEDIT`, must be `__TEXT_EXEC`, `__DATA_CONST`, `__OBJC_CONST` or
-`__DATA`. Each of those segments must sit at a file offset equal to its
-address, on a 4 KiB boundary, no two segments with contents may overlap in
-the file, and each chained fixup's slot must be 4-byte aligned, as the
-static linker lays a kext out. A segment that takes memory must have bytes
-in the file: Ambrosia gives a segment memory for its bytes and its
-zero-fill tail, so one that is all zero-fill would get none.
+A kext's executable may be a universal binary, as Xcode builds a kext
+for Intel and Apple silicon Macs, and Ambrosia then takes its arm64e
+slice; it reads the header's 32-bit and 64-bit forms.
+
+The executable, or its slice, must be an arm64e `MH_KEXT_BUNDLE` with
+chained fixups (linked with `-fixup_chains`), a `_kmod_info` symbol, and
+no `LC_UNIXTHREAD` or `LC_FILESET_ENTRY` load command. Its `__TEXT`
+segment must come first in the file, and its other segments with
+contents, but `__LINKEDIT`, must be `__TEXT_EXEC`, `__DATA_CONST`,
+`__OBJC_CONST` or `__DATA`. Each of those segments must sit at a file
+offset equal to its address, on a 4 KiB boundary, no two segments with
+contents may overlap in the file, and each chained fixup's slot must be
+4-byte aligned, as the static linker lays a kext out. A segment that
+takes memory must have bytes in the file: Ambrosia gives a segment
+memory for its bytes and its zero-fill tail, so one that is all
+zero-fill would get none.
 A kext built against the macOS SDK's Kernel.framework, with no KDK, can
 meet all of this. [Adding a kext](how-to/add-a-kext.md) walks through
 building one, and

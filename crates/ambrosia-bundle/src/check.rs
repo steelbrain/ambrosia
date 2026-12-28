@@ -4,10 +4,9 @@
 //! kexts' layout in the Auxiliary kernel collection (`ambrosia::auxkc`), and
 //! the graphics driver module (`ambrosia::elf`). On top of what the firmware
 //! checks, a kext's executable must be built for arm64e, or be a universal
-//! binary with an arm64e slice, and every kext under
-//! `Kexts/` must be one that config.plist names. What depends on the guest's
-//! kernel collection, such as the symbols a kext imports, can't be checked
-//! here.
+//! binary with an arm64e slice, and every kext under `Kexts/` must be one
+//! that config.plist names. What depends on the guest's kernel collection,
+//! such as the symbols a kext imports, can't be checked here.
 
 use crate::Error;
 use ambrosia::boot::{self, KextError};
