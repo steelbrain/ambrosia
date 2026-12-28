@@ -5,7 +5,7 @@
 use crate::mmio;
 use core::fmt::{self, Write};
 
-const BASE: usize = 0x2001_0000;
+const BASE: usize = crate::machine::UART;
 const DR: usize = 0x00;
 const FR: usize = 0x18;
 const FR_TXFF: u32 = 1 << 5;

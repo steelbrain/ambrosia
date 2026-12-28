@@ -12,6 +12,7 @@ mod bdif;
 mod driver;
 mod heap;
 mod keys;
+mod machine;
 mod mmio;
 mod mmu;
 mod screen;
@@ -21,10 +22,11 @@ use ambrosia::bundle::Bundle;
 use ambrosia::config::Config;
 use ambrosia::files;
 use ambrosia::logo::Logo;
-use ambrosia::ram::{self, Plan};
+use ambrosia::ram::Plan;
 use ambrosia::restore;
 use ambrosia::tree::Machine;
 use core::arch::{asm, global_asm};
+use machine::{ECAM, PCIE_WINDOW};
 
 global_asm!(include_str!("start.s"));
 
@@ -36,48 +38,23 @@ unsafe extern "C" {
     fn enter_kernel(entry: u64, boot_args: u64) -> !;
 }
 
-// QEMU's generic loader puts a bundle at 0x120000000
-// (`-device loader,file=<bundle>,addr=0x120000000,force-raw=on`) and a restore
-// ramdisk at 0x180000000 (`-device loader,file=<ramdisk>,addr=0x180000000,
-// force-raw=on`), where the plan in `ambrosia::ram` looks for them.
-const _: () = assert!(mmu::RAM_BASE + ram::BUNDLE_OFFSET == 0x1_2000_0000);
-const _: () = assert!(mmu::RAM_BASE + ram::RAMDISK_OFFSET == 0x1_8000_0000);
-
 #[global_allocator]
 static HEAP: heap::Bump = heap::Bump::new();
 
-/// vmapple's PCIe ECAM, buses 0 to 255: base and size.
-const ECAM: (u64, u64) = (0x4000_0000, 0x1000_0000);
-
-/// vmapple's PCIe MMIO window: base and size. The kernel places every BAR
-/// below 4 GiB, aligned to its size, so the window runs from the end of ECAM
-/// up to RAM, which starts at 4 GiB.
-const PCIE_WINDOW: (u64, u64) = (0x5000_0000, mmu::RAM_BASE - 0x5000_0000);
-
-/// vmapple's platform name, which iBoot writes to the device tree root's
-/// `platform-name`.
-const PLATFORM_NAME: &str = "vmapple2";
-
-/// vmapple's chip ID and board ID, which iBoot writes to `/chosen`, and the
-/// `CHIP` and `BORD` of every manifest Apple personalizes for the machine.
-const CHIP_ID: u32 = 0xfe00;
-const BOARD_ID: u32 = 0x20;
-
 /// Whether the machine has avp-rtc, the clock macOS keeps its offset to
-/// calendar time with, at 0x30240000: its ID register, at +0x40, reads
-/// 0xf001, the value on which iBoot keeps it in the device tree. A machine
-/// without it reads 0 there, and the guest keeps the PL031
-/// (docs/machine.md, "avp-rtc").
+/// calendar time with: its ID register, at +0x40, reads 0xf001, the value
+/// on which iBoot keeps it in the device tree. A machine without it reads 0
+/// there, and the guest keeps the PL031 (docs/machine.md, "avp-rtc").
 fn avp_rtc() -> bool {
     // SAFETY: device memory in the identity map; the read has no effect.
-    unsafe { mmio::read32(0x3024_0040) == 0xf001 }
+    unsafe { mmio::read32(machine::AVP_RTC + 0x40) == 0xf001 }
 }
 
 /// The machine's config block (QEMU's `hw/vmapple/cfg.c`).
 mod cfg {
     use alloc::string::String;
 
-    const BASE: usize = 0x0040_0000;
+    const BASE: usize = crate::machine::CFG;
 
     fn read<T: Copy>(off: usize) -> T {
         // SAFETY: the config block is 64 KiB of RAM the machine fills.
@@ -160,7 +137,7 @@ fn timer_hz() -> u32 {
 #[unsafe(no_mangle)]
 extern "C" fn main() -> ! {
     log!("Ambrosia {}", env!("CARGO_PKG_VERSION"));
-    let plan = Plan::new(mmu::RAM_BASE, cfg::ram_size());
+    let plan = Plan::new(machine::RAM_BASE, cfg::ram_size());
     let (ram_base, ram_end) = plan.ram;
     let timebase_hz = timer_hz();
     log!(
@@ -211,9 +188,9 @@ extern "C" fn main() -> ! {
         model: cfg::model(),
         region: cfg::region(),
         soc_name: cfg::soc_name(),
-        platform_name: PLATFORM_NAME.into(),
-        chip_id: CHIP_ID,
-        board_id: BOARD_ID,
+        platform_name: machine::PLATFORM_NAME.into(),
+        chip_id: machine::CHIP_ID,
+        board_id: machine::BOARD_ID,
         display: None,
         display_nodes: alloc::vec::Vec::new(),
         avp_rtc: avp_rtc(),

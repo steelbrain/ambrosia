@@ -8,7 +8,7 @@ use crate::mmio;
 use ambrosia::block::{BlockDevice, SECTOR};
 use core::ptr::addr_of_mut;
 
-const BASE: usize = 0x3000_0000;
+const BASE: usize = crate::machine::BDIF;
 const REG_CMD: usize = 0x408;
 
 /// Reads go in requests of up to 16 MiB; the machine refuses one over

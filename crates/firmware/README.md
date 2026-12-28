@@ -15,9 +15,12 @@ and its config block, is here and not in the core.
 
 ## Modules
 
-- `main.rs`: the boot's sequence, the machine's fixed layout (RAM, the
-  PCIe ECAM and window, the bundle's address), the config block, the
-  avp-rtc probe, and the reports of an exception or a panic.
+- `main.rs`: the boot's sequence, the config block, the avp-rtc probe, and
+  the reports of an exception or a panic.
+- `machine.rs`: the machine's fixed layout: RAM, the config block, the
+  disk interface, the UART, avp-rtc, the PCIe ECAM and window, the
+  bundle's address, and the platform name, chip ID and board ID iBoot
+  gives the machine.
 - `start.s`: the entry point, the exception vectors, and `enter_kernel`.
 - `mmu.rs`: the identity map, and the cache maintenance before the kernel
   runs.

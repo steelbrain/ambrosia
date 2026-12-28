@@ -5,10 +5,8 @@
 //! rest is device memory. The kernel expects the MMU and caches off at entry,
 //! so `clean` and `enter_kernel` undo this before the jump.
 
+use crate::machine::{LOW_RAM_END, RAM_BASE};
 use core::arch::asm;
-
-/// Where vmapple's RAM starts: at 4 GiB, above the PCIe window.
-pub const RAM_BASE: u64 = 0x1_0000_0000;
 
 const GIB: u64 = 1 << 30;
 const MIB2: u64 = 2 << 20;
@@ -51,7 +49,7 @@ pub fn enable(ram_end: u64) {
             let pa = gib as u64 * GIB + i as u64 * MIB2;
             // The firmware region and the config block are RAM in the first
             // 2 MiB blocks; the rest is devices and the PCIe window.
-            let normal = pa < 0x0060_0000;
+            let normal = pa < LOW_RAM_END;
             *entry = pa | if normal { NORMAL } else { DEVICE };
         }
         l1.0[gib] = table.0.as_ptr() as u64 | VALID | TABLE;
