@@ -20,7 +20,6 @@ release's image is published with the release.
   arm64e slice stops the boot with
   `the executable is a universal binary with no arm64e slice`
   ([docs/configuration.md](docs/configuration.md#kernel--add)).
-
 - On a machine whose counter runs faster than a Mac's 24 MHz, as KVM's does
   on a host that counts at 1 GHz, the kernel now counts at 24 MHz. macOS
   relies on that rate: at 1 GHz it played no sound, and Swift's sleeps ended

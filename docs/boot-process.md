@@ -566,8 +566,9 @@ count. `max_cpus` is the template's count. Each remaining CPU's
 `timebase-frequency`, by which XNU turns the generic timer's ticks into
 time, gets the frequency `CNTFRQ_EL0` gives, or 24 MHz where the kernel was
 made to count so ([above](#a-counter-faster-than-a-macs)), in the width the
-template has the property, 4 or 8 bytes. Another width stops the boot with a line that
-says so. When the register reads zero, the template's frequency stays.
+template has the property, 4 or 8 bytes. Another width stops the boot with a
+line that says so. When the register reads zero, the template's frequency
+stays.
 
 **`/arm-io`** loses the nodes of devices the machine doesn't have:
 

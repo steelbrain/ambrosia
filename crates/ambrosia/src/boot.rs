@@ -625,18 +625,15 @@ fn counter_rate(
     // Only the kernel itself reads the counter, and its code's own spare room
     // is mapped for as long as it runs, which not all of the collection's is.
     let id = "com.apple.kernel";
-    let e = h
-        .entries
-        .iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| Error::NoEntry(id.into()))?;
-    let at = (e.vmaddr.checked_sub(c.lo)).ok_or(Error::Kernel(macho::Error::Truncated))?;
-    let kernel =
-        Header::parse_member(kc.get(at as usize..).unwrap_or(&[])).map_err(Error::Kernel)?;
-    let code = match kernel.segment("__TEXT_EXEC") {
-        Some(s) => segment_bytes(kc, c.lo, s, Some(id))?,
-        None => &mut [],
-    };
+    let mut code: &mut [u8] = &mut [];
+    if let Some(e) = h.entries.iter().find(|e| e.id == id) {
+        let at = (e.vmaddr.checked_sub(c.lo)).ok_or(Error::Kernel(macho::Error::Truncated))?;
+        let kernel =
+            Header::parse_member(kc.get(at as usize..).unwrap_or(&[])).map_err(Error::Kernel)?;
+        if let Some(s) = kernel.segment("__TEXT_EXEC") {
+            code = segment_bytes(kc, c.lo, s, Some(id))?;
+        }
+    }
     Ok(match counter::scale(code, hz) {
         Ok(done) => {
             log(format_args!(

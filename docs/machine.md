@@ -174,7 +174,9 @@ HVF. The generic timer must count at the frequency `CNTFRQ_EL0` reports.
 At 24 MHz, macOS runs as on a Mac. At a higher frequency, such as TCG's
 default 1 GHz, Ambrosia has the kernel scale the counter to 24 MHz
 ([boot process](boot-process.md#a-counter-faster-than-a-macs)), and each
-`mach_absolute_time` in a program is a system call.
+`mach_absolute_time` in a program is a system call. QEMU's Arm CPUs take the
+rate as their `cntfrq` property, so a machine can set 24 MHz under TCG and
+spare macOS both.
 
 ### No change to the guest at kernel entry
 

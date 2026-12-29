@@ -937,6 +937,11 @@ fn both_boots_have_the_kernel_count_at_24_mhz() {
     let mut without = kc.clone();
     put(&mut kc, 0x4600, &code);
     put(&mut without, 0x4600, &code[1..]);
+    // The same collection, whose kernel goes by another name.
+    let mut unnamed = kc.clone();
+    let name = b"com.apple.kernel\0";
+    let at = unnamed.windows(name.len()).position(|w| w == name).unwrap();
+    unnamed[at] = b'x';
 
     let mut run = |kc: &[u8], timebase_hz: u32, restore: bool| {
         o.kernel = im4p(b"krnl", kc);
@@ -1004,6 +1009,9 @@ fn both_boots_have_the_kernel_count_at_24_mhz() {
               words to user space about the counter"
             ]
         );
+        let (code, told, lines) = run(&unnamed, 1_000_000_000, restore);
+        assert!(code == own(&unnamed) && told == 1_000_000_000);
+        assert!(lines[0].contains("0 reads of the counter, 0 settings of the timer"));
     }
 }
 

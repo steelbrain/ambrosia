@@ -312,8 +312,10 @@ collection, each a dictionary:
 - `Enabled`, a boolean, default true. A patch set to false is skipped.
 
 Patches apply in the order they are listed, after the kernel collection is
-unpacked in place and its PAC spins are made `nop`s, and before the kernel
-runs. A patch searches each segment of its entry in turn, all but
+unpacked in place, its PAC spins are made `nop`s and its reads of a fast
+counter are scaled
+([boot process](boot-process.md#a-counter-faster-than-a-macs)), and before
+the kernel runs. A patch searches each segment of its entry in turn, all but
 `__LINKEDIT`, which every entry shares, and replaces matches that don't
 overlap. A match can't span two segments. The bytes are the collection's
 as it is stored, before the kernel applies its chained fixups, so a pointer
