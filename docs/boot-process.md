@@ -417,17 +417,20 @@ The new instructions go into the kernel's own spare room, which is only what
 is shown to be padding: a run of 16 words or more that follows an instruction
 nothing runs on past, and is either `nop`s or zeros that end exactly where a
 4 KiB page does. Most of it fills up exception vectors and pages at the start
-of `__TEXT_EXEC`. The device tree gives the kernel 24 MHz. The scaled count is one
-product of the count alone, so all CPUs see the same time, it never goes back,
-and it is at most one tick behind however long the guest runs.
+of `__TEXT_EXEC`.
+
+The device tree gives the kernel 24 MHz. The scaled count is one product of
+the count alone, so all CPUs see the same time, it never goes back, and it is
+at most one tick behind however long the guest runs.
 
 ```text
 ambrosia: the counter runs at 1000000000 Hz: the kernel's 882 reads of it and 4 settings of its timer now count at 24 MHz
 ```
 
 A program that reads `CNTVCT_EL0` itself still sees the machine's counter, as
-`CNTFRQ_EL0` gives its rate, and so does a kext the configuration adds. The kernel's event stream, which ends a `wfe`,
-comes as often as the faster counter has it.
+`CNTFRQ_EL0` gives its rate, and so does a kext the configuration adds. The
+kernel's event stream, which ends a `wfe`, comes as often as the faster
+counter has it.
 
 A kernel without such reads, without a setting of the timer, or without
 exactly one such word is left as it is, and so is one with too little room.
