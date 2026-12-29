@@ -25,6 +25,7 @@
 use crate::adt::{self, Node};
 use crate::bootargs::{self, BootArgs, Video};
 use crate::config::{self, Config};
+use crate::counter;
 use crate::graphics::Framebuffer;
 use crate::img4::{self, Payload};
 use crate::kext;
@@ -606,6 +607,55 @@ fn kernel_keys(
     reset_keys(kc, c, h, &pac_keys(seed), log)
 }
 
+/// Makes the kernel count at a Mac's 24 MHz where the machine's counter runs
+/// faster ([`counter`]), and logs what changed. Returns the rate the
+/// kernel is to be told: 24 MHz, or the counter's own where the kernel's code
+/// isn't as expected and stays as it is.
+fn counter_rate(
+    kc: &mut [u8],
+    c: &Collection,
+    h: &Header,
+    m: &Machine,
+    log: &mut dyn FnMut(fmt::Arguments<'_>),
+) -> Result<u32, Error> {
+    let hz = m.timebase_hz;
+    if hz <= counter::MAC_HZ {
+        return Ok(hz);
+    }
+    // Only the kernel itself reads the counter, and its code's own spare room
+    // is mapped for as long as it runs, which not all of the collection's is.
+    let id = "com.apple.kernel";
+    let e = h
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| Error::NoEntry(id.into()))?;
+    let at = (e.vmaddr.checked_sub(c.lo)).ok_or(Error::Kernel(macho::Error::Truncated))?;
+    let kernel =
+        Header::parse_member(kc.get(at as usize..).unwrap_or(&[])).map_err(Error::Kernel)?;
+    let code = match kernel.segment("__TEXT_EXEC") {
+        Some(s) => segment_bytes(kc, c.lo, s, Some(id))?,
+        None => &mut [],
+    };
+    Ok(match counter::scale(code, hz) {
+        Ok(done) => {
+            log(format_args!(
+                "the counter runs at {hz} Hz: the kernel's {} reads of it and {} settings of its \
+                 timer now count at 24 MHz",
+                done.reads, done.timers
+            ));
+            counter::MAC_HZ
+        }
+        Err(e) => {
+            log(format_args!(
+                "the counter runs at {hz} Hz, and macOS expects 24 MHz: the kernel can't be made \
+                 to count so, as {e}"
+            ));
+            hz
+        }
+    })
+}
+
 /// Makes the PAC spins in the collection's executable segments `nop`s, and
 /// logs how many.
 fn pac_pass(
@@ -751,6 +801,7 @@ fn placement(
         kernel_memory: (c.phys_base, carve.vram.0 - c.phys_base),
         aux_kc: (0, 0),
         ramdisk: (0, 0),
+        timebase_hz: 0,
     }
 }
 
@@ -1038,6 +1089,7 @@ pub fn prepare(
     }
 
     kernel_keys(kc, &c, &h, m, seed, log)?;
+    let timebase_hz = counter_rate(kc, &c, &h, m, log)?;
 
     // The configuration's patches, each over the segments of the entry it
     // names, but the __LINKEDIT they all share.
@@ -1140,6 +1192,7 @@ pub fn prepare(
             Some(aux) => (aux_at, aux.len() as u64),
             None => (0, 0),
         },
+        timebase_hz,
         ..placement(
             &c,
             &parts,
@@ -1292,6 +1345,7 @@ pub fn prepare_restore(
     // The PAC spins are in the collection's executable segments, and the
     // other CPUs start at its reset vector, as in the installed system's.
     kernel_keys(kc, &c, &h, m, seed, log)?;
+    let timebase_hz = counter_rate(kc, &c, &h, m, log)?;
     let parts = Parts::new(&c, &h)?;
     let dt_at = sepfw_at + PAGE;
 
@@ -1325,6 +1379,7 @@ pub fn prepare_restore(
     let man_ranges = carve.write_manifests(mem, &manifests)?;
     let at = Placement {
         ramdisk: (rd_at, rd_room),
+        timebase_hz,
         ..placement(
             &c,
             &parts,

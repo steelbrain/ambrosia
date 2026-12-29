@@ -21,6 +21,7 @@ pub mod bundle;
 mod bytes;
 pub mod config;
 pub mod console;
+pub mod counter;
 pub mod der;
 pub mod elf;
 pub mod files;

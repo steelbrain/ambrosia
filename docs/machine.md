@@ -171,8 +171,10 @@ access already.
 To run under TCG, the machine must build with TCG as well as HVF, and its
 default CPU type must be one TCG has: `max`, which is the host's CPU under
 HVF. The generic timer must count at the frequency `CNTFRQ_EL0` reports.
-Ambrosia gives macOS that frequency in the device tree, so the timer
-can run at TCG's default 1 GHz or the template's 24 MHz.
+At 24 MHz, macOS runs as on a Mac. At a higher frequency, such as TCG's
+default 1 GHz, Ambrosia has the kernel scale the counter to 24 MHz
+([boot process](boot-process.md#a-counter-faster-than-a-macs)), and each
+`mach_absolute_time` in a program is a system call.
 
 ### No change to the guest at kernel entry
 

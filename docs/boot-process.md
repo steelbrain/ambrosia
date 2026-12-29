@@ -24,12 +24,13 @@ what each one took to find.
 10. [Who keeps the keys](#who-keeps-the-keys)
 11. [The PAC nop pass](#the-pac-nop-pass)
 12. [The other CPUs' keys](#the-other-cpus-keys)
-13. [The configuration's patches](#the-configurations-patches)
-14. [Placing the kexts](#placing-the-kexts)
-15. [Redirects](#redirects)
-16. [The device tree](#the-device-tree)
-17. [The boot arguments](#the-boot-arguments)
-18. [Entering the kernel](#entering-the-kernel)
+13. [A counter faster than a Mac's](#a-counter-faster-than-a-macs)
+14. [The configuration's patches](#the-configurations-patches)
+15. [Placing the kexts](#placing-the-kexts)
+16. [Redirects](#redirects)
+17. [The device tree](#the-device-tree)
+18. [The boot arguments](#the-boot-arguments)
+19. [Entering the kernel](#entering-the-kernel)
 
 [The log](#the-log) covers what Ambrosia prints throughout.
 
@@ -390,6 +391,47 @@ ambrosia: PAC keys set at the reset vector, 0x103920000
 On a VMM that starts each CPU on the caller's keys this changes nothing:
 the keys are the same.
 
+## A counter faster than a Mac's
+
+Every Mac with Apple silicon counts time at 24 MHz, and macOS relies on it.
+Its sound asks for realtime threads by that rate, and Swift's runtime turns
+nanoseconds into ticks by a fixed 125/3, so on another counter each
+`Task.sleep` ends at the wrong time. KVM gives a guest the host's counter as
+it is, which on some machines runs at 1 GHz.
+
+Where `CNTFRQ_EL0` is above 24 MHz, Ambrosia has the kernel count at 24 MHz
+(`counter_rate` in [`boot.rs`](../crates/ambrosia/src/boot.rs), `scale` in
+[`counter.rs`](../crates/ambrosia/src/counter.rs)). In the `__TEXT_EXEC` of
+`com.apple.kernel` it changes:
+
+- each read of `CNTVCT_EL0`, 767 to 882 in the kernels of 14.0 to 27.3.1. It
+  becomes a branch to a few instructions that read the counter, scale the
+  count down and branch back;
+- each setting of `CNTV_TVAL_EL0`, 4 in all of them, in the same way, with the
+  ticks scaled up;
+- the kernel's word to user space in the commpage that a program may read the
+  counter itself, 1 in all of them. `mach_absolute_time` then asks the kernel,
+  which costs a system call each time.
+
+The new instructions go into the kernel's own spare room, the runs of zeros
+and `nop`s that fill up its first pages. The device tree gives the kernel
+24 MHz. The scaled count is one product of the count alone, so all CPUs see
+the same time, it never goes back, and it is at most one tick behind however
+long the guest runs.
+
+```text
+ambrosia: the counter runs at 1000000000 Hz: the kernel's 882 reads of it and 4 settings of its timer now count at 24 MHz
+```
+
+A program that reads `CNTVCT_EL0` itself still sees the machine's counter, as
+`CNTFRQ_EL0` gives its rate. The kernel's event stream, which ends a `wfe`,
+comes as often as the faster counter has it.
+
+A kernel without such reads, without a setting of the timer, or without
+exactly one such word is left as it is, and so is one with too little room.
+It is told the counter's own rate, and the log says why. On a counter of
+24 MHz or slower this changes nothing.
+
 ## The configuration's patches
 
 Each `Kernel` > `Patch` entry is applied next, over the segments of the
@@ -522,8 +564,9 @@ iBoot also writes breadcrumbs of its own, such as `iboot-handoff` and
 **`/cpus`** keeps only the CPUs whose `cpu-id` is below the machine's CPU
 count. `max_cpus` is the template's count. Each remaining CPU's
 `timebase-frequency`, by which XNU turns the generic timer's ticks into
-time, gets the frequency `CNTFRQ_EL0` gives, in the width the template has
-the property, 4 or 8 bytes. Another width stops the boot with a line that
+time, gets the frequency `CNTFRQ_EL0` gives, or 24 MHz where the kernel was
+made to count so ([above](#a-counter-faster-than-a-macs)), in the width the
+template has the property, 4 or 8 bytes. Another width stops the boot with a line that
 says so. When the register reads zero, the template's frequency stays.
 
 **`/arm-io`** loses the nodes of devices the machine doesn't have:

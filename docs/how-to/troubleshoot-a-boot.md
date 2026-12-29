@@ -188,6 +188,11 @@ read but couldn't be laid out:
 - `a CPU's timebase-frequency in the device tree template is <n> bytes long, not 4 or 8`:
   the guest's device tree has the property in a form Ambrosia can't write
   the timer's frequency in, so the guest's macOS needs a newer Ambrosia.
+- `the counter runs at <n> Hz, and macOS expects 24 MHz: the kernel can't be made to count so, as ...`:
+  the kernel's code isn't as Ambrosia knows it, so it is left as it is and
+  told the counter's own rate. The boot goes on, but macOS may play no
+  sound, and some of its programs may never rest
+  ([boot process](../boot-process.md#a-counter-faster-than-a-macs)).
 - `/arm-io already has a node with display <i>'s name in Graphics.DisplayNode`:
   `/arm-io` already has a node by the name `DisplayNode` gives display
   `<i>`, counting from 0.

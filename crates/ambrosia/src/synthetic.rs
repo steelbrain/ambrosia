@@ -902,6 +902,111 @@ fn both_boots_leave_the_keys_to_a_hypervisor_that_keeps_them() {
     }
 }
 
+/// On a counter faster than a Mac's, both boots have the kernel
+/// count at 24 MHz and tell it that rate in the device tree. A kernel whose
+/// code isn't as expected keeps it and is told the counter's own rate. At 24
+/// MHz, or with no rate, the kernel's code stays as it is.
+#[test]
+fn both_boots_have_the_kernel_count_at_24_mhz() {
+    let (mut o, mut r) = (Objects::new(), RestoreObjects::new());
+    let key = "timebase-frequency";
+    let (mut tree, _) = Node::parse(&template()).unwrap();
+    for cpu in &mut tree.find_mut("cpus").unwrap().children {
+        cpu.set_u32(key, 24_000_000);
+    }
+    o.device_tree = img4(&im4p(b"dtre", &tree.serialize()), &boot_manifest());
+    r.device_tree = im4p(b"rdtr", &tree.serialize());
+    // The kernel's own __TEXT_EXEC, the collection's, and in it a read of the
+    // counter, a setting of the timer and the word to user space.
+    let mut kc = kernel_collection();
+    let put = |d: &mut [u8], at: usize, words: &[u32]| {
+        for (i, w) in words.iter().enumerate() {
+            d[at + 4 * i..at + 4 * i + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    };
+    put(&mut kc, 0x1010, &[2, 24 + 72]);
+    let segment = kc[32 + 72..32 + 2 * 72].to_vec();
+    kc[0x1000 + 56..0x1000 + 56 + 72].copy_from_slice(&segment);
+    let code = [
+        0xd53b_e048, // mrs x8, cntvct_el0
+        0xd51b_e300, // msr cntv_tval_el0, x0
+        0x5280_0028, // mov w8, #1
+        0x3902_4128, // strb w8, [x9, #0x90]
+        0xd65f_03c0, // ret
+    ];
+    let mut without = kc.clone();
+    put(&mut kc, 0x4600, &code);
+    put(&mut without, 0x4600, &code[1..]);
+
+    let mut run = |kc: &[u8], timebase_hz: u32, restore: bool| {
+        o.kernel = im4p(b"krnl", kc);
+        r.kernelcache = im4p(b"krnl", kc);
+        let m = Machine {
+            timebase_hz,
+            hypervisor_keys: true,
+            ..machine()
+        };
+        let (mut ram, mut lines) = (Ram::new(&m), Vec::new());
+        let seed = [3; 48];
+        let mut log = |a: fmt::Arguments<'_>| lines.push(alloc::format!("{a}"));
+        let h = if restore {
+            boot::prepare_restore(&m, &r.input(&o), &o.nvram, &mut ram, LIMIT, &seed, &mut log)
+        } else {
+            boot::prepare(
+                &m,
+                &o.files(),
+                &Config::default(),
+                &mut ram,
+                LIMIT,
+                &seed,
+                &mut log,
+            )
+        }
+        .unwrap();
+        lines.retain(|l| l.contains("counter"));
+        let code = ram.bytes(h.entry & !0xfff, 0x4000).unwrap().to_vec();
+        let args = ram.bytes(h.boot_args, 0x70).unwrap();
+        let word = |at: usize| u64::from_le_bytes(args[at..at + 8].try_into().unwrap());
+        let (at, len) = (word(0x60) - word(8) + word(16), word(0x68) as u32);
+        let (tree, _) = Node::parse(ram.bytes(at, len as usize).unwrap()).unwrap();
+        let cpus = &tree.find("cpus").unwrap().children;
+        assert_eq!(cpus.len(), 2);
+        assert_eq!(cpus[0].get_u32(key), cpus[1].get_u32(key));
+        (code, cpus[0].get_u32(key).unwrap(), lines)
+    };
+    let own = |kc: &[u8]| kc[0x4000..0x8000].to_vec();
+    for restore in [false, true] {
+        for (hz, want) in [
+            (0, 24_000_000),
+            (24_000_000, 24_000_000),
+            (19_200_000, 19_200_000),
+        ] {
+            let (code, told, lines) = run(&kc, hz, restore);
+            assert!(code == own(&kc) && told == want && lines.is_empty());
+        }
+        let (code, told, lines) = run(&kc, 1_000_000_000, restore);
+        assert!(code[0x600..0x614] != kc[0x4600..0x4614] && told == 24_000_000);
+        assert!(code[..0x600] == kc[0x4000..0x4600]);
+        assert_eq!(
+            lines,
+            [
+                "the counter runs at 1000000000 Hz: the kernel's 1 reads of it and 1 settings of \
+              its timer now count at 24 MHz"
+            ]
+        );
+        let (code, told, lines) = run(&without, 1_000_000_000, restore);
+        assert!(code == own(&without) && told == 1_000_000_000);
+        assert_eq!(
+            lines,
+            [
+                "the counter runs at 1000000000 Hz, and macOS expects 24 MHz: the kernel can't be \
+              made to count so, as it has 0 reads of the counter, 1 settings of the timer and 1 \
+              words to user space about the counter"
+            ]
+        );
+    }
+}
+
 /// `CsrActiveConfig` reaches `/chosen/asmb` in the two properties the kernel
 /// reads, over the policy's own, and is logged. Without it the policy's stay.
 /// The policy's security level, `smb0` and `smb1`, stays either way.

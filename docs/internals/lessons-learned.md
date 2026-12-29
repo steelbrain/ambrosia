@@ -262,7 +262,9 @@ implementation-defined registers that TCG lacks. It needs:
 
 - a device tree timebase that matches the generic timer. At TCG's default
   1 GHz, the template's 24 MHz makes time run about 42 times too fast.
-  Ambrosia takes the frequency from `CNTFRQ_EL0`;
+  Ambrosia takes the frequency from `CNTFRQ_EL0`, and above 24 MHz has the
+  kernel scale the counter, as macOS relies on a Mac's rate
+  ([boot process](../boot-process.md#a-counter-faster-than-a-macs));
 - nothing that reads or writes an address with no device: under HVF such
   an access reads zero or is dropped, but under TCG it is an external
   abort. macOS makes two. The kernel reads `avp-ctrr` as it starts, so

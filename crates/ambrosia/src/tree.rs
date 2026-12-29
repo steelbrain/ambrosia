@@ -139,6 +139,10 @@ pub struct Placement {
     /// restore kernel mounts it as `md0`. Zero size on an installed-system
     /// boot, which places no ramdisk.
     pub ramdisk: (u64, u64),
+    /// The rate the kernel counts at, in Hz: the counter's own, or a Mac's
+    /// where its code was made to scale the count ([`crate::counter`]). 0
+    /// leaves the template's.
+    pub timebase_hz: u32,
 }
 
 /// Why the template couldn't be filled in.
@@ -573,7 +577,7 @@ pub fn populate(
     cpus.set_u32("max_cpus", cpus.children.len() as u32);
     cpus.children
         .retain(|c| c.get_u32("cpu-id").is_some_and(|id| id < m.cpus));
-    set_timebase(cpus, m.timebase_hz)?;
+    set_timebase(cpus, at.timebase_hz)?;
 
     // A restore boot keeps avp-ctrr; an installed-system boot has no CTRR
     // device and removes it.
@@ -588,7 +592,7 @@ pub fn populate(
     Ok(())
 }
 
-/// Gives each CPU's `timebase-frequency` the generic timer's frequency, `hz`,
+/// Gives each CPU's `timebase-frequency` the rate the kernel counts at, `hz`,
 /// in the width the template has it. XNU turns the timer's ticks into time by
 /// it. A frequency of 0 is none, and leaves the template's.
 fn set_timebase(cpus: &mut Node, hz: u32) -> Result<(), Error> {
