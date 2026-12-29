@@ -25,8 +25,8 @@ release's image is published with the release.
   relies on that rate: at 1 GHz it played no sound, and Swift's sleeps ended
   at once. The log then has the line `the counter runs at <n> Hz: ...`
   ([docs/boot-process.md](docs/boot-process.md#a-counter-faster-than-a-macs)).
-  It was run with a counter of 1 GHz and macOS 26.6.2 and 27.3 on a hypervisor
-  of an x86-64 host, not under KVM. At 24 MHz nothing changes.
+  It was run with a counter of 1 GHz and macOS 14.6.1, 15.6.1, 26.6.2 and 27.3
+  on a hypervisor of an x86-64 host, not under KVM. At 24 MHz nothing changes.
 
 ## 0.1.6 - Kexts that start before user space
 

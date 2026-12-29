@@ -413,24 +413,34 @@ Where `CNTFRQ_EL0` is above 24 MHz, Ambrosia has the kernel count at 24 MHz
   counter itself, 1 in all of them. `mach_absolute_time` then asks the kernel,
   which costs a system call each time.
 
-The new instructions go into the kernel's own spare room, the runs of zeros
-and `nop`s that fill up its first pages. The device tree gives the kernel
-24 MHz. The scaled count is one product of the count alone, so all CPUs see
-the same time, it never goes back, and it is at most one tick behind however
-long the guest runs.
+The new instructions go into the kernel's own spare room, which is only what
+is shown to be padding: a run of 16 words or more that follows an instruction
+nothing runs on past, and is either `nop`s or zeros that end exactly where a
+4 KiB page does. Most of it fills up exception vectors and pages at the start
+of `__TEXT_EXEC`. The device tree gives the kernel 24 MHz. The scaled count is one
+product of the count alone, so all CPUs see the same time, it never goes back,
+and it is at most one tick behind however long the guest runs.
 
 ```text
 ambrosia: the counter runs at 1000000000 Hz: the kernel's 882 reads of it and 4 settings of its timer now count at 24 MHz
 ```
 
 A program that reads `CNTVCT_EL0` itself still sees the machine's counter, as
-`CNTFRQ_EL0` gives its rate. The kernel's event stream, which ends a `wfe`,
+`CNTFRQ_EL0` gives its rate, and so does a kext the configuration adds. The kernel's event stream, which ends a `wfe`,
 comes as often as the faster counter has it.
 
 A kernel without such reads, without a setting of the timer, or without
 exactly one such word is left as it is, and so is one with too little room.
-It is told the counter's own rate, and the log says why. On a counter of
-24 MHz or slower this changes nothing.
+It is told the counter's own rate, and the log says why. The kernels of 27.3
+have room for 4,156 words and need 3,632, so a later one may have too little,
+and the log then has a line like this:
+
+```text
+ambrosia: the counter runs at 1000000000 Hz, and macOS expects 24 MHz: the kernel can't be made to count so, as its code has spare room for 700 of 886 changes
+```
+
+On a counter of 24 MHz or slower none of this is done, and the log has no line
+about the counter.
 
 ## The configuration's patches
 

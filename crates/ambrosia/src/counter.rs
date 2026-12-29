@@ -11,7 +11,9 @@
 //! An instruction that reads the counter (`mrs xN, cntvct_el0`) has no room
 //! for the arithmetic, so it becomes a branch to a few instructions of its
 //! own, which end in a branch back. They go into room the kernel's own code has
-//! to spare: the runs of zeros and of `nop`s that fill up its first pages.
+//! to spare, where it was filled up to an alignment after an instruction that
+//! nothing runs on past: runs of `nop`s, which no data is, and runs of zeros
+//! that end where a page does, which a table of zeros has no reason to.
 //!
 //! The scaled count is one product of the count alone, so it is the same on
 //! every CPU, never goes back where the count doesn't, and is at most a tick
@@ -39,9 +41,11 @@ const USER_ASKS: u32 = 0x3902_413f;
 const READ_WORDS: usize = 4;
 const READ_SAVING_WORDS: usize = 6;
 const TIMER_WORDS: usize = 17;
-/// The least run of zeros or `nop`s that is taken for room: a page's end or
-/// an exception vector's, and not the few words between two functions.
+/// The least run that is taken for room, in words: a page's end or an
+/// exception vector's, and not the few between two functions.
 const LEAST_ROOM: usize = 16;
+/// The words of a page, 4 KiB: a run of zeros is room only up to a page's end.
+const PAGE_WORDS: usize = 1024;
 
 /// What [`scale`] changed.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -81,11 +85,10 @@ impl fmt::Display for Error {
 }
 
 /// Whether nothing runs on past `w`: `b`, `br`, `ret` and `eret` and their
-/// authenticated forms, `udf` and `brk`.
+/// authenticated forms, and `brk`.
 fn ends(w: u32) -> bool {
     w >> 26 == 0b00_0101
         || w & 0xfe00_0000 == 0xd600_0000 && w & 0x0060_0000 != 0x0020_0000
-        || w >> 16 == 0
         || w >> 21 == 0b110_1010_0001
 }
 
@@ -128,12 +131,13 @@ pub fn scale(code: &mut [u8], hz: u32) -> Result<Scaled, Error> {
             } += 1;
         } else if w == USER_READS[1] && i > 0 && get(words, i - 1) == USER_READS[0] {
             user.push(i);
-        } else if matches!(w, 0 | NOP) && i > 0 && ends(get(words, i - 1)) {
+        } else if matches!(w, 0 | NOP) {
             let from = i;
-            while i < end && matches!(get(words, i), 0 | NOP) {
+            while i < end && get(words, i) == w {
                 i += 1;
             }
-            if i - from >= LEAST_ROOM {
+            let padding = w == NOP || i.is_multiple_of(PAGE_WORDS);
+            if padding && i - from >= LEAST_ROOM && from > 0 && ends(get(words, from - 1)) {
                 // A literal of two words, on 8 bytes, comes first.
                 let first = from.next_multiple_of(2);
                 room.push((first, i - first));
@@ -308,7 +312,7 @@ mod tests {
         let at = words.len();
         words.extend(code);
         words.push(RET);
-        words.extend([0; 31 * READ_SAVING_WORDS + 64]);
+        words.extend([NOP; 31 * READ_SAVING_WORDS + 64]);
         (bytes(&words), at)
     }
 
@@ -403,30 +407,36 @@ mod tests {
         }
     }
 
-    /// Room is only where no code runs on into, and a kernel with too little
-    /// of it, or without one of the things every kernel has, stays as it is.
+    /// Room is `nop`s, or zeros up to a page's end, after an instruction that
+    /// nothing runs on past. Without enough of it, or without one of the
+    /// things every kernel has, the code stays as it is.
     #[test]
-    fn a_kernel_that_is_not_as_expected_stays_as_it_is() {
-        for (cut, want) in [
-            (Vec::from([READ, NOP, NOP, NOP]), Error::Room(0, 2)),
-            (Vec::from([RET]), Error::Unknown(0, 1, 1)),
-        ] {
-            let mut words = Vec::from([SET_TIMER, RET, USER_READS[0], USER_READS[1]]);
-            words.extend(cut);
-            words.extend([NOP; 40]);
-            if want == Error::Room(0, 2) {
-                words[4 + 3] = READ;
-            }
+    fn only_padding_is_room() {
+        let start = [READ, SET_TIMER, RET, USER_READS[0], USER_READS[1]];
+        let try_with = |before: u32, fill: u32, len: usize| {
+            let mut words = start.to_vec();
+            words.push(before);
+            words.resize(len, fill);
+            words.push(RET);
             let mut code = bytes(&words);
-            let before = code.clone();
-            let got = scaled(&mut code).unwrap_err();
-            assert_eq!(
-                core::mem::discriminant(&got),
-                core::mem::discriminant(&want),
-                "{got}"
-            );
-            assert_eq!(code, before);
-        }
+            let was = code.clone();
+            let got = scaled(&mut code);
+            assert_eq!(got.is_err(), code == was);
+            got.err()
+        };
+        let none = Some(Error::Room(0, 2));
+        assert_eq!(try_with(RET, NOP, 100), None);
+        assert_eq!(try_with(RET, 0, PAGE_WORDS), None);
+        // Zeros that end within a page may be a table.
+        assert_eq!(try_with(RET, 0, 100), none);
+        assert_eq!(try_with(RET, 0, PAGE_WORDS + 4), none);
+        // Code runs on into these.
+        assert_eq!(try_with(READ, NOP, 100), Some(Error::Room(0, 3)));
+        assert_eq!(try_with(0x9100_0400, 0, PAGE_WORDS), none);
+        // Too few for the timer's.
+        assert_eq!(try_with(RET, NOP, 28), Some(Error::Room(1, 2)));
+        let mut code = bytes(&[SET_TIMER, RET, USER_READS[0], USER_READS[1], RET]);
+        assert_eq!(scaled(&mut code), Err(Error::Unknown(0, 1, 1)));
     }
 
     /// The kernel's word to user space becomes: ask me.
