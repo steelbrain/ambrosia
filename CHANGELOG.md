@@ -5,7 +5,7 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
-## Unreleased
+## 0.1.7 - Fast counters and universal kexts
 
 - On a hypervisor that keeps the guest's pointer authentication keys, one
   that answers the kernel's own calls for them, Ambrosia leaves the kernel's
@@ -25,8 +25,11 @@ release's image is published with the release.
   relies on that rate: at 1 GHz it played no sound, and Swift's sleeps ended
   at once. The log then has the line `the counter runs at <n> Hz: ...`
   ([docs/boot-process.md](docs/boot-process.md#a-counter-faster-than-a-macs)).
-  It was run with a counter of 1 GHz and macOS 14.6.1, 15.6.1, 26.6.2 and 27.3
-  on a hypervisor of an x86-64 host, not under KVM. At 24 MHz nothing changes.
+  It was run with a counter of 1 GHz on a hypervisor of an x86-64 host, with
+  macOS 14.6.1, 26.6.2 and 27.3, and 15.6.1 to its login screen. It was not
+  run under KVM. At 24 MHz nothing changes.
+- `Early`, new in 0.1.6, has since been booted with macOS 27.3 under
+  Hypervisor.framework.
 
 ## 0.1.6 - Kexts that start before user space
 
