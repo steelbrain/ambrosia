@@ -64,6 +64,9 @@ pub enum Error {
     /// Two enabled entries of `Kernel.Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// An early kext whose `OSBundleLibraries` names a kext of the
+    /// configuration that isn't early: the two identifiers, in that order.
+    LateLibrary(String, String),
     /// A kext's `CFBundleIdentifier` holds a NUL character: its Info.plist's
     /// path in the bundle.
     IdNul(String),
@@ -231,6 +234,11 @@ impl fmt::Display for Error {
                 f,
                 "config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is {id}; \
                  the kernel can hold only one kext by a name"
+            ),
+            Error::LateLibrary(id, library) => write!(
+                f,
+                "config.plist: Kernel.Add sets Early for {id} but not for {library}, which its \
+                 OSBundleLibraries names; set Early for both"
             ),
             Error::IdNul(file) => write!(
                 f,

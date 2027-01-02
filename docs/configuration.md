@@ -217,7 +217,8 @@ that must run sooner still can take the calls of a kernel function
 A configuration can have early kexts and others. Each kext of the
 configuration that an early kext's `OSBundleLibraries` names must be early
 too, since the kernel has to have it registered to start the one that
-needs it. Neither Ambrosia nor `ambrosia-bundle` checks this.
+needs it. One that isn't stops the boot with
+`bad configuration: config.plist: Kernel.Add sets Early for <id> but not for <library>, which its OSBundleLibraries names`.
 
 The list has room for about 9 KB of the early kexts' Info.plists on macOS
 14, and for more on later releases. Where that isn't enough, Ambrosia takes
@@ -525,6 +526,9 @@ the same problems on the host, with the firmware's own parsers.
 - `bad configuration: config.plist: Graphics.DisplayNode names <name> twice`.
 - `bad configuration: config.plist: Kernel.Add names two kexts whose CFBundleIdentifier is <id>`:
   two enabled entries of `Kernel` > `Add` name kexts with one identifier.
+- `bad configuration: config.plist: Kernel.Add sets Early for <id> but not for <library>, which its OSBundleLibraries names`:
+  the early kext `<id>` needs the kext `<library>` of the same
+  configuration, which must be early too.
 - `bad configuration: <path>/Contents/Info.plist: CFBundleIdentifier holds a NUL character, which would end the kext's name in the Auxiliary KC`.
 - `bad configuration: config.plist: Kernel.Add names <path>, but the bundle has no <path>/Contents/Info.plist`:
   the kext's `BundlePath` is not a kext in the bundle.

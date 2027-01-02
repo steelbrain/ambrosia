@@ -206,6 +206,9 @@ pub enum Error {
     /// Two enabled entries of `Kernel` > `Add` name kexts with this
     /// `CFBundleIdentifier`.
     KextTwice(String),
+    /// An early kext whose `OSBundleLibraries` names a kext of the
+    /// configuration that isn't early: the two identifiers, in that order.
+    LateLibrary(String, String),
     /// A kext's `CFBundleIdentifier` holds a NUL character: the path of its
     /// Info.plist. The Auxiliary KC names the kext by a string a NUL ends, so
     /// the kernel would find it under part of its name.
@@ -248,6 +251,11 @@ impl fmt::Display for Error {
             Error::KextTwice(id) => write!(
                 f,
                 "{config}: Kernel.Add names two kexts whose CFBundleIdentifier is {id}"
+            ),
+            Error::LateLibrary(id, library) => write!(
+                f,
+                "{config}: Kernel.Add sets Early for {id} but not for {library}, which its \
+                 OSBundleLibraries names"
             ),
             Error::IdNul(file) => write!(
                 f,
@@ -409,6 +417,7 @@ impl<'a> Config<'a> {
             }
             config.kexts.push(k);
         }
+        early_libraries(&config.kexts)?;
 
         let patches = optional(kernel, &kernel_at, "Patch", Value::as_array)?.unwrap_or_default();
         for (i, e) in patches.iter().enumerate() {
@@ -564,6 +573,26 @@ fn kext<'a>(bundle: &Bundle<'a>, path: &str) -> Result<Kext<'a>, Error> {
     })
 }
 
+/// Checks that each kext of `kexts` that an early one's `OSBundleLibraries`
+/// names is early too: the kernel has to have it registered to start the
+/// early one.
+fn early_libraries(kexts: &[Kext<'_>]) -> Result<(), Error> {
+    for k in kexts.iter().filter(|k| k.early) {
+        let info = plist::parse(k.info)
+            .map_err(|e| Error::Plist(format!("{}/Contents/Info.plist", k.path), e))?;
+        let Some(libraries) = info.get("OSBundleLibraries") else {
+            continue;
+        };
+        if let Some(late) = kexts
+            .iter()
+            .find(|o| !o.early && libraries.get(&o.id).is_some())
+        {
+            return Err(Error::LateLibrary(k.id.clone(), late.id.clone()));
+        }
+    }
+    Ok(())
+}
+
 /// Applies `patch` to `bytes`, part of the entry it names, replacing at most
 /// `limit` matches, or all of them if `limit` is 0, and returns how many it
 /// replaced. A patch whose `find` is empty, or not as long as its `replace`,
@@ -661,6 +690,53 @@ mod tests {
             read("<key>Early</key><string>yes</string>"),
             Err(Error::Key { key, .. }) if key == "Kernel.Add[0].Early"
         ));
+    }
+
+    #[test]
+    fn an_early_kexts_libraries_are_early() {
+        // T names U, and a kext of the kernel, in its OSBundleLibraries.
+        let t = br#"<plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>org.example.T</string>
+            <key>CFBundleExecutable</key><string>T</string>
+            <key>OSBundleLibraries</key><dict>
+              <key>com.apple.kpi.iokit</key><string>8.0</string>
+              <key>org.example.U</key><string>1.0</string></dict>
+            </dict></plist>"#;
+        let u = br#"<plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>org.example.U</string>
+            <key>CFBundleExecutable</key><string>U</string></dict></plist>"#;
+        let read = |t_keys: &str, u_keys: &str| {
+            let a = config(
+                &format!(
+                    "<dict><key>Kernel</key><dict><key>Add</key><array>\
+                     <dict><key>BundlePath</key><string>Kexts/T.kext</string>{t_keys}</dict>\
+                     <dict><key>BundlePath</key><string>Kexts/U.kext</string>{u_keys}</dict>\
+                     </array></dict></dict>"
+                ),
+                &[
+                    ("Kexts/T.kext/Contents/Info.plist", 0o100644, t),
+                    ("Kexts/T.kext/Contents/MacOS/T", 0o100755, b"MACHO"),
+                    ("Kexts/U.kext/Contents/Info.plist", 0o100644, u),
+                    ("Kexts/U.kext/Contents/MacOS/U", 0o100755, b"MACHO"),
+                ],
+            );
+            Config::read(&Bundle::parse(&a).unwrap()).map(|c| c.kexts.len())
+        };
+        let early = "<key>Early</key><true/>";
+        let e = read(early, "").unwrap_err();
+        let (t_id, u_id) = ("org.example.T".into(), "org.example.U".into());
+        assert_eq!(e, Error::LateLibrary(t_id, u_id));
+        assert_eq!(
+            e.to_string(),
+            "config.plist: Kernel.Add sets Early for org.example.T but not for org.example.U, \
+             which its OSBundleLibraries names"
+        );
+        // Both early, neither, or the library alone: the kernel has it in time.
+        for (t_keys, u_keys) in [(early, early), ("", ""), ("", early)] {
+            assert_eq!(read(t_keys, u_keys), Ok(2));
+        }
+        // A kext that is switched off isn't one of the configuration's.
+        assert_eq!(read(early, "<key>Enabled</key><false/>"), Ok(1));
     }
 
     #[test]

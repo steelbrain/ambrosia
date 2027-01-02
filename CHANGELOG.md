@@ -5,6 +5,14 @@ Every release of Ambrosia, newest first. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each
 release's image is published with the release.
 
+## Unreleased
+
+- A configuration in which an early kext's `OSBundleLibraries` names a kext
+  of the same configuration that isn't early stops the boot with
+  `Kernel.Add sets Early for <id> but not for <library>, ...`, and
+  `ambrosia-bundle` refuses it. Neither checked this before
+  ([docs/configuration.md](docs/configuration.md#kernel--add)).
+
 ## 0.1.7 - Fast counters and universal kexts
 
 - On a hypervisor that keeps the guest's pointer authentication keys, one
