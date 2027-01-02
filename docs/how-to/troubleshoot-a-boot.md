@@ -272,6 +272,12 @@ The log ends with `entering the kernel at ...`, but SSH never answers.
   only as a reset: the guest reboots, and Ambrosia's lines appear again.
   Boot with `serial=3 -v` ([above](#seeing-the-kernels-log)) to read the
   panic.
+- **The kernel's log stops at launchd's `(keystore-init) Doing boot task`,**
+  with no panic. A kext of the configuration may drive a device that macOS
+  needs by then, such as the aux disk. The kernel registers the
+  configuration's kexts only later, unless they set `Early`, so set it for
+  that kext ([code that runs before user
+  space](add-a-kext.md#code-that-runs-before-user-space)).
 - **SSH is refused or times out.** Check that Remote Login is on in the
   guest, and that you connect to the port `-p` gave, 10022 by default.
 - **The guest has no network on some boots.** A machine that offers

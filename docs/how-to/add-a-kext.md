@@ -124,6 +124,10 @@ drivers must be there by then sets `Early` in its entry of
 it with its own kexts. The configuration's other kexts that its
 `OSBundleLibraries` names must set `Early` too.
 
+A driver of one of the guest's disks is such a case. One guest's kext drove
+the aux disk, and without `Early` its boot stopped at launchd's
+`(keystore-init) Doing boot task`, with no panic. With `Early` it came up.
+
 Code that must run sooner, such as a stand-in for what a driver asks of
 the machine as it mounts the root volume, takes the calls of one of the
 kernel collection's functions, with
